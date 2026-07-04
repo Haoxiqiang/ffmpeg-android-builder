@@ -1,0 +1,24 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "com.haoxiqiang.ffmpegsample"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.haoxiqiang.ffmpegsample"
+        minSdk 21
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+        testInstrumentationRunner "com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation"
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += ["../../java"]
+            jniLibs.srcDirs = ["../../output/android"]
+        }
+    }
+}

@@ -46,11 +46,18 @@ Implemented:
   - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
   - loads `ffmpeg` and `ffmpeg_jni`
   - exposes `version()` and `execute(String[] args)`
-
-In progress:
-
-- wiring full FFmpeg CLI execution through JNI
-- adding the Java sample app
+  - runs FFmpeg CLI arguments through the JNI wrapper synchronously
+- Java sample app:
+  - `sample-java/`
+  - Android app module written in Java
+  - no Kotlin plugin
+  - packages native libraries from `output/android/<abi>/`
+- unified CMake build entry:
+  - `ffmpeg-android-maker-cmake.sh`
+  - runs the static FFmpeg build
+  - runs the CMake shared/JNI build
+  - validates dynamic dependencies and text relocations
+  - verified for `arm64-v8a`
 
 Not yet implemented:
 
@@ -66,8 +73,11 @@ Source-controlled inputs:
 ```text
 ffmpeg-android-maker.sh          legacy shared FFmpeg build entry
 ffmpeg-android-maker-static.sh   static FFmpeg build entry for CMake aggregation
+ffmpeg-android-maker-cmake.sh    end-to-end static plus CMake shared/JNI entry
 scripts/                         shared Bash build helpers and component scripts
 cmake/ffmpeg-shared/             CMake project that produces libffmpeg.so
+java/                            Java wrapper source for libffmpeg_jni.so
+sample-java/                     Java-only Android sample app
 docs/                            design notes and build documentation
 tools/                           host setup references
 ```
@@ -171,6 +181,32 @@ later optimization task.
 
 ## CMake `libffmpeg.so`
 
+Recommended end-to-end command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a
+```
+
+This produces:
+
+```text
+output/android/arm64-v8a/libffmpeg.so
+output/android/arm64-v8a/libffmpeg_jni.so
+```
+
+It also checks that the CMake output does not contain `TEXTREL` and does not
+depend on split FFmpeg shared libraries. The current verified `arm64-v8a`
+output contains only:
+
+```text
+output/android/arm64-v8a/libffmpeg.so
+output/android/arm64-v8a/libffmpeg_jni.so
+```
+
+Lower-level CMake command for debugging:
+
 Configure and build the shared wrapper:
 
 ```bash
@@ -204,11 +240,62 @@ The current JNI wrapper provides:
 ```java
 String version = FFmpeg.version();
 int result = FFmpeg.execute(new String[] {"-version"});
+FFmpeg.Result output = FFmpeg.executeWithOutput(new String[] {"-hide_banner", "-formats"});
 ```
 
-`execute("-version")` returns `0`. Other CLI commands currently return
-`FFmpeg.RESULT_UNSUPPORTED` until the `fftools` command path is wired into
-`libffmpeg_jni.so`.
+`execute(...)` prepends the native `ffmpeg` program name internally and calls
+the FFmpeg `fftools` entry point from `libffmpeg_jni.so`. The call is currently
+synchronous and intended for short commands or background-thread usage from the
+app. `executeWithOutput(...)` additionally captures native stdout/stderr so the
+Java sample can display FFmpeg CLI output.
+
+Remaining JNI work:
+
+- cancellation
+- log callback
+- progress callback
+- stronger guarantees around repeated command execution and global FFmpeg CLI
+  state
+
+## Java Sample App
+
+Build the Java-only sample after generating `output/android/arm64-v8a`:
+
+```bash
+cd sample-java
+JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
+/Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
+  --offline :app:assembleDebug :app:assembleDebugAndroidTest
+```
+
+The sample app:
+
+- references the Java wrapper from `../java`
+- packages native libraries from `../output/android`
+- calls `FFmpeg.version()`
+- calls `FFmpeg.executeWithOutput(new String[] {"-version"})`
+- provides a scrollable output panel for FFmpeg CLI text
+- does not use Kotlin
+
+The verified debug APK contains:
+
+```text
+lib/arm64-v8a/libffmpeg.so
+lib/arm64-v8a/libffmpeg_jni.so
+```
+
+The sample also includes a dependency-free instrumentation runner for device
+regression checks:
+
+```bash
+adb install -r sample-java/app/build/outputs/apk/debug/app-debug.apk
+adb install -r sample-java/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell am instrument -w \
+  com.haoxiqiang.ffmpegsample.test/com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation
+```
+
+The runner verifies `FFmpeg.version()`, `ffmpeg -version`, and
+`ffmpeg -hide_banner -formats`.
 
 ## Design Notes
 

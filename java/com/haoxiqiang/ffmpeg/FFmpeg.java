@@ -1,7 +1,8 @@
 package com.haoxiqiang.ffmpeg;
 
 public final class FFmpeg {
-    public static final int RESULT_UNSUPPORTED = -38;
+    public static final int RESULT_INVALID_ARGUMENT = -22;
+    public static final int RESULT_OUT_OF_MEMORY = -12;
 
     static {
         System.loadLibrary("ffmpeg");
@@ -14,4 +15,24 @@ public final class FFmpeg {
     public static native String version();
 
     public static native int execute(String[] args);
+
+    public static Result executeWithOutput(String[] args) {
+        String[] result = executeForResult(args);
+        if (result == null || result.length < 2) {
+            return new Result(RESULT_OUT_OF_MEMORY, "");
+        }
+        return new Result(Integer.parseInt(result[0]), result[1]);
+    }
+
+    private static native String[] executeForResult(String[] args);
+
+    public static final class Result {
+        public final int exitCode;
+        public final String output;
+
+        private Result(int exitCode, String output) {
+            this.exitCode = exitCode;
+            this.output = output == null ? "" : output;
+        }
+    }
 }

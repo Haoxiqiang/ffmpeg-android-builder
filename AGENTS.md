@@ -85,6 +85,27 @@ CI compiles every ABI independently with:
 ./ffmpeg-android-maker.sh -all-free -all-gpl -android=24 -abis=<abi>
 ```
 
+## Git and Fork Workflow
+
+- For git-related operations, use the `/fork` workflow instead of mixing git
+  state changes into ordinary implementation work.
+- Git operations include `git init`, `git add`, `git commit`, `git remote`,
+  branch creation, rebases, merges, tags, pushes, and any command that writes
+  under `.git/`.
+- Git-related work should be handled by a separate subagent dedicated to the
+  fork operation. The main implementation agent should finish code or document
+  edits first, then hand off git staging/commit work through `/fork`.
+- The fork subagent must review `git status --short --ignored` before staging
+  and must confirm that generated directories remain ignored:
+  - `sources/`
+  - `build/`
+  - `output/`
+  - `stats/`
+- Do not commit generated artifacts unless the user explicitly asks for them.
+- Preserve the upstream origin context. This fork is based on
+  `https://github.com/Javernaut/ffmpeg-android-maker`; keep that relationship
+  documented in README and git remotes when possible.
+
 ## Editing Rules
 
 - Preserve the current Bash style unless a larger cleanup is requested.
