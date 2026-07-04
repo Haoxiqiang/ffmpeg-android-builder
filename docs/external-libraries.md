@@ -37,6 +37,76 @@ GPL libraries:
 
 When GPL mode is enabled, FFmpeg receives `--enable-gpl`.
 
+## CMake/AAR Validation Matrix
+
+The CMake aggregation path supports the same external-library flags as the
+legacy Bash path by building static dependencies first, then linking every
+archive from `build/external/<abi>/lib` into `libffmpeg.so`.
+
+External archives are linked in the explicit order maintained in
+`cmake/ffmpeg-shared/CMakeLists.txt`. This keeps known transitive archive
+groups, such as `libwebp.a` before `libsharpyuv.a` and `libmbedtls.a` before
+`libmbedx509.a`/`libmbedcrypto.a`, independent from filesystem glob ordering.
+Archives not yet listed in that order are appended after the known list and
+should be promoted into the explicit order when a new component is added or
+validated.
+
+C++ external archives, currently represented by `libx265.a`, are handled by the
+CMake wrapper linking Android's static C++ runtime support (`c++_static` and
+`c++abi`) into `libffmpeg.so`. The verified `libx265` package does not add a
+`libc++_shared.so` dependency.
+
+Current verified CMake path:
+
+| Scope | Command | Status |
+| --- | --- | --- |
+| Vanilla FFmpeg, selected ABIs | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64` | Verified |
+| Vanilla FFmpeg, remaining ABIs | `./ffmpeg-android-maker-cmake.sh -abis=armeabi-v7a` and `./ffmpeg-android-maker-cmake.sh -abis=x86` | Verified |
+| LGPL external library | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64 --enable-libopus` | Verified |
+| Additional LGPL library with transitive archives | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libwebp` | Verified for `arm64-v8a` |
+| LGPL mixed combination | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libwebp --enable-libopus` | Verified for `arm64-v8a` |
+| Additional LGPL component | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libxml2` | Verified for `arm64-v8a` |
+| Larger LGPL combination | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libwebp --enable-libopus --enable-libxml2` | Verified for `arm64-v8a` |
+| TLS component with transitive archives | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-mbedtls` | Verified for `arm64-v8a` |
+| Additional LGPL combinations | broader `-all-free` or remaining LGPL sets beyond the verified `libwebp` plus `libopus` plus `libxml2` plus `mbedtls` paths | Pending |
+| GPL-enabled libx264 | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx264` | Verified for `arm64-v8a` |
+| GPL-enabled libx265 | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx265` | Verified for `arm64-v8a` |
+| GPL-enabled combined build | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx264 --enable-libx265` | Verified for `arm64-v8a` |
+| Additional GPL-enabled builds | larger GPL sets beyond `libx264` plus `libx265`, if more GPL components are added | Pending |
+
+After every CMake external-library build:
+
+- Confirm `output/android/<abi>/libffmpeg.so` and `libffmpeg_jni.so` exist.
+- Inspect dynamic dependencies and confirm there is no `TEXTREL`, no split
+  FFmpeg dependency such as `libavcodec.so`, and no external shared dependency
+  such as `libopus.so`.
+- Build and verify the Android library package:
+
+  ```bash
+  cd sample-java
+  JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
+  /Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
+    --offline :ffmpeg:verifyReleaseAar :ffmpeg:verifyAbiSplitAars
+  ```
+
+## GPL Release Notes
+
+`libx264` and `libx265` are tracked as GPL libraries in this build system. When
+either one is enabled, `scripts/parse-arguments.sh` sets
+`FFMPEG_GPL_ENABLED=true`, and FFmpeg receives `--enable-gpl`.
+
+Release guidance:
+
+- Do not publish GPL-enabled AARs under the same coordinates or version line as
+  LGPL-only AARs.
+- Use a distinct artifact identifier or classifier for GPL-enabled artifacts,
+  for example `ffmpeg-android-gpl`, so downstream users can make an explicit
+  licensing choice.
+- Package or publish the corresponding GPL source/offers and license notices for
+  FFmpeg plus the enabled GPL libraries.
+- Keep LGPL-only release verification separate from GPL release verification.
+- Document the exact external library flags used for each released artifact.
+
 ## Source Versions
 
 Current component versions are defined in each `download.sh`:
@@ -132,7 +202,10 @@ Use this checklist when adding a new FFmpeg-supported external library:
    `FFMPEG_EXTRA_LD_FLAGS`.
 9. If FFmpeg needs configure changes beyond `--enable-<component>`, append to
    `EXTRA_BUILD_CONFIGURATION_FLAGS`.
-10. Test one ABI first, then the full ABI matrix.
+10. Add the installed archive name to `FFMPEG_EXTERNAL_ARCHIVE_ORDER` in
+    `cmake/ffmpeg-shared/CMakeLists.txt`, placing dependent archives before
+    their dependencies.
+11. Test one ABI first, then the full ABI matrix.
 
 ## Practical Troubleshooting
 

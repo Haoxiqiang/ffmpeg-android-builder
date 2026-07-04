@@ -102,6 +102,9 @@ public final class FFmpeg {
   public static native String version();
   public static native int execute(String[] args);
   public static Result executeWithOutput(String[] args);
+  public static native void setLogCallback(LogCallback callback);
+  public static native void setProgressCallback(ProgressCallback callback);
+  public static native void cancel();
 }
 ```
 
@@ -110,8 +113,6 @@ background thread when running commands that may take noticeable time. Once the
 basic command path is stable, extend it with:
 
 - background execution
-- cancellation
-- log callback
 - progress callback
 - structured return result
 
@@ -124,9 +125,7 @@ depending on app-private executable paths.
 Important follow-up work:
 
 - strengthen reset behavior for FFmpeg CLI global state between invocations
-- route structured logs to Java callbacks
 - route progress to Java callbacks
-- define cancellation semantics
 
 ### Android Sample
 
@@ -316,6 +315,27 @@ Implementation notes:
 - The output-capture path redirects native stdout/stderr through a pipe during
   command execution. This is necessary because commands such as `-version`,
   `-formats`, `-codecs`, and `-filters` do not rely exclusively on `av_log`.
+- The CMake target generates a local `ffmpeg_android_cli.c` translation unit
+  from FFmpeg's `fftools/ffmpeg.c` and appends
+  `ffmpeg_android_cli_reset_state()`. JNI calls this reset hook before each
+  command so FFmpeg's static CLI signal state, including
+  `received_sigterm`, `received_nb_signals`, `transcode_init_done`, and
+  `ffmpeg_exited`, cannot leak across Java invocations.
+- `FFmpeg.setLogCallback(...)` registers a Java callback for FFmpeg `av_log`
+  messages. Native logs continue to be written to Android logcat, and
+  `executeWithOutput(...)` still captures stdout/stderr for command output.
+- `FFmpeg.setProgressCallback(...)` registers a Java callback for FFmpeg
+  program-readable progress lines emitted by commands that include
+  `-progress pipe:1` or another stdout/stderr pipe target. The JNI capture
+  thread parses `key=value` progress lines and routes them to Java.
+- `FFmpeg.cancel()` requests cancellation of the active synchronous CLI command
+  only while a command is running. JNI now calls a generated
+  `ffmpeg_android_cli_cancel()` helper inside the same `fftools/ffmpeg.c`
+  translation unit. That helper invokes FFmpeg's existing `sigterm_handler`
+  directly, updating `received_sigterm` and `received_nb_signals` without
+  relying on process signal delivery through `raise(SIGINT)`. FFmpeg's
+  `AVIOInterruptCB` path then observes the same state used by native CLI
+  interrupts.
 
 Acceptance:
 
@@ -324,18 +344,22 @@ Acceptance:
 - A simple FFmpeg command returns a meaningful exit code.
 - Java can display captured FFmpeg CLI output for `-version` and `-formats`.
 
+Additional implemented CLI hardening:
+
+- Native FFmpeg CLI execution is guarded by a process-wide mutex in
+  `libffmpeg_jni.so`. This serializes `FFmpeg.execute(...)` and
+  `FFmpeg.executeWithOutput(...)`, preventing concurrent calls from racing over
+  FFmpeg CLI global state or stdout/stderr capture.
+
 Remaining CLI work:
 
-- reset global CLI state between invocations
-- route FFmpeg logs and progress to Java callbacks
-- define cancellation behavior
-- protect output capture if multiple app threads attempt to execute commands
-  concurrently
+- run cancellation regression coverage on a device/emulator with long blocking
+  I/O scenarios beyond the compiled `lavfi` cancellation test.
 
 ### Phase 4: Java Sample App
 
-Status: complete for the Java-only command/debug sample with device regression
-coverage.
+Status: complete for the Java-only command/debug sample, app-local media
+commands, and device regression coverage.
 
 Implemented project:
 
@@ -368,6 +392,11 @@ Implementation notes:
 - `sample-java/app` packages native libraries from `output/android/`.
 - The sample screen can call `FFmpeg.version()` and execute arbitrary FFmpeg
   argument strings through `FFmpeg.executeWithOutput(...)`.
+- The sample registers `FFmpeg.setLogCallback(...)` and mirrors warning/error
+  native log lines into the output panel while commands are running.
+- The sample registers `FFmpeg.setProgressCallback(...)`; generated WAV
+  transcode commands include `-progress pipe:1`, and callback events update the
+  status label while the command runs.
 - The output panel is vertically and horizontally scrollable so long FFmpeg
   output can be inspected on device.
 - Preset commands currently include:
@@ -375,6 +404,8 @@ Implementation notes:
   - `-hide_banner -formats`
   - `-hide_banner -codecs`
   - `-hide_banner -filters`
+  - app-local WAV probe using a generated sample file under `getFilesDir()`
+  - app-local WAV transcode using a generated output file under `getCacheDir()`
 - The verified debug APK contains `lib/arm64-v8a/libffmpeg.so` and
   `lib/arm64-v8a/libffmpeg_jni.so`.
 - The sample includes `FFmpegRegressionInstrumentation`, a dependency-free
@@ -382,6 +413,12 @@ Implementation notes:
   - `FFmpeg.version()`
   - `ffmpeg -version`
   - `ffmpeg -hide_banner -formats`
+  - Java log callback delivery from a native FFmpeg error
+  - Java progress callback delivery from `-progress pipe:1`
+  - app-local WAV probing
+  - app-local WAV transcoding and output-file creation
+  - cancellation of a long-running `lavfi` command after progress callback
+    delivery
 
 Verified device regression command:
 
@@ -412,9 +449,11 @@ Acceptance:
 
 Remaining sample work:
 
-- add real media-file commands using app-local input/output paths
-- add sample assets or generated app-local media for transcode/extract tests
-- add callback-driven progress rendering once native progress callbacks exist
+- replace the compact status-label progress display with richer progress UI if
+  longer-running sample commands are added.
+- run the updated cancellation instrumentation test on a device/emulator.
+  Latest local attempt could not run because `adb` reported no connected
+  devices or emulators.
 
 ### Phase 5: Unified Entry and Multi-ABI Validation
 
@@ -498,7 +537,8 @@ Remaining work:
 
 ### Phase 6: Release Packaging and SDK Surface
 
-Status: complete for the initial local Android library/AAR packaging path.
+Status: complete for the initial local Android library/AAR packaging and
+verification path.
 
 Implemented module:
 
@@ -523,6 +563,20 @@ Implemented work:
 - The library module packages native libraries from `../../output/android`.
 - Consumer ProGuard rules keep `com.haoxiqiang.ffmpeg.FFmpeg` and
   `FFmpeg.Result`.
+- Initial local Maven coordinates are:
+  `com.haoxiqiang.ffmpeg:ffmpeg-android:0.1.0-local`.
+- The library module defines a `release` Maven publication and a local
+  `localRelease` repository under the module build directory.
+- `:ffmpeg:verifyReleaseAar` assembles the release AAR and verifies:
+  - Java classes and consumer ProGuard rules are packaged.
+  - license/notice assets are packaged.
+  - every ABI currently present under `output/android/<abi>/` contributes both
+    `libffmpeg.so` and `libffmpeg_jni.so`.
+  - split FFmpeg shared libraries such as `libavcodec.so` are not packaged.
+- `:ffmpeg:packageAbiSplitAars` creates per-ABI AARs under
+  `sample-java/ffmpeg/build/outputs/aar/abi/`.
+- `:ffmpeg:verifyAbiSplitAars` verifies each ABI-split AAR contains only its
+  matching ABI's native libraries plus the shared Java/assets/ProGuard surface.
 
 Verified build command:
 
@@ -531,6 +585,31 @@ cd sample-java
 JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
 /Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
   --offline :app:assembleDebug :app:assembleDebugAndroidTest :ffmpeg:assembleRelease
+```
+
+Focused package verification command:
+
+```bash
+cd sample-java
+JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
+/Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
+  --offline :ffmpeg:verifyReleaseAar
+```
+
+Focused ABI-split package verification command:
+
+```bash
+cd sample-java
+JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
+/Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
+  --offline :ffmpeg:verifyReleaseAar :ffmpeg:verifyAbiSplitAars
+```
+
+Verified ABI-split AARs for the current local native output:
+
+```text
+sample-java/ffmpeg/build/outputs/aar/abi/ffmpeg-release-arm64-v8a.aar
+sample-java/ffmpeg/build/outputs/aar/abi/ffmpeg-release-x86_64.aar
 ```
 
 Verified release AAR:
@@ -568,14 +647,12 @@ APK and release AAR that both contained `arm64-v8a` and `x86_64` native
 libraries.
 
 Remaining packaging work:
-
-- Decide final Maven coordinates and versioning.
-- Decide whether release artifacts should additionally support ABI-split AARs.
-- Add a published artifact verification task or script.
+- Decide final non-local Maven versioning and repository publication policy.
 
 ### Phase 7: External Libraries in CMake Path
 
-Status: complete for the initial multi-ABI `libopus` validation path.
+Status: complete for the verified `libopus`, `libwebp`, `libxml2`, `libx264`,
+and `libx265` validation paths listed below.
 
 The legacy Bash path supports multiple external libraries. The static/CMake
 aggregation path now reuses the existing argument parser and component scripts
@@ -591,6 +668,10 @@ Implemented work:
   configure step.
 - The CMake shared wrapper receives `FFMPEG_EXTERNAL_ROOT` and folds external
   static archives from `build/external/<abi>/lib/*.a` into `libffmpeg.so`.
+- External archive linking uses an explicit known-library order instead of
+  relying only on a sorted glob. Unknown future archives are appended after the
+  known list so new component work remains visible during validation without
+  dropping artifacts.
 
 Verified command:
 
@@ -612,18 +693,207 @@ Verified result:
   libraries, or `libopus.so`.
 - `libffmpeg_jni.so` still exports the expected Java and CLI entry symbols.
 
+Additional verified LGPL transitive-archive command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libwebp
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/` contains `libwebp.a`,
+  `libwebpdemux.a`, `libwebpmux.a`, and `libsharpyuv.a`.
+- FFmpeg config enables `CONFIG_LIBWEBP`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, `libwebp.so`, or `libsharpyuv.so`.
+- `:ffmpeg:verifyReleaseAar` and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` output package.
+- The CMake link command orders libwebp transitive archives as
+  `libwebpdemux.a`, `libwebpmux.a`, `libwebp.a`, then `libsharpyuv.a`.
+
+Additional verified LGPL mixed-library command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libwebp --enable-libopus
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/` contains `libopus.a`, `libwebp.a`,
+  `libwebpdemux.a`, `libwebpmux.a`, and `libsharpyuv.a`.
+- FFmpeg config enables `CONFIG_LIBOPUS` and `CONFIG_LIBWEBP`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, `libopus.so`, `libwebp.so`, or `libsharpyuv.so`.
+- The CMake link command keeps `libopus.a` before the libwebp archive group,
+  and keeps the libwebp group before `libsharpyuv.a`.
+- `:ffmpeg:verifyReleaseAar` and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` output package.
+
+Additional verified LGPL component command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libxml2
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/libxml2.a` exists.
+- FFmpeg config enables `CONFIG_LIBXML2`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, or `libxml2.so`.
+- The CMake link command folds `libxml2.a` into `libffmpeg.so`.
+- `:app:assembleDebug`, `:app:assembleDebugAndroidTest`,
+  `:ffmpeg:verifyReleaseAar`, and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` LGPL output package.
+
+Additional verified larger LGPL combination:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libwebp --enable-libopus --enable-libxml2
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/` contains `libopus.a`, `libwebp.a`,
+  `libwebpdemux.a`, `libwebpmux.a`, `libsharpyuv.a`, and `libxml2.a`.
+- FFmpeg config enables `CONFIG_LIBOPUS`, `CONFIG_LIBWEBP`, and
+  `CONFIG_LIBXML2`.
+- FFmpeg configure reports `License: LGPL version 2.1 or later`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, `libopus.so`, `libwebp.so`, `libsharpyuv.so`, or `libxml2.so`.
+- The CMake link command keeps `libopus.a` before the libwebp archive group,
+  keeps the libwebp group before `libsharpyuv.a`, and links `libxml2.a` after
+  those LGPL external archives.
+- `:app:assembleDebug`, `:app:assembleDebugAndroidTest`,
+  `:ffmpeg:verifyReleaseAar`, and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` larger LGPL output package.
+
+Additional verified TLS component command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-mbedtls
+```
+
+Verified result:
+
+- `scripts/mbedtls/download.sh` now reuses an existing `v3.6.3` source cache
+  instead of re-running `git clone` into a non-empty directory.
+- `scripts/mbedtls/build.sh` builds from the actual cloned source root instead
+  of attempting to enter a stale `mbedtls-${MBEDTLS_VERSION}` subdirectory.
+- `build/external/arm64-v8a/lib/` contains `libmbedtls.a`,
+  `libmbedx509.a`, `libmbedcrypto.a`, `libeverest.a`, and `libp256m.a`.
+- FFmpeg config enables `CONFIG_MBEDTLS`.
+- FFmpeg configure reports external libraries `mbedtls` and `zlib`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, `libmbedtls.so`, `libmbedx509.so`, `libmbedcrypto.so`,
+  `libeverest.so`, or `libp256m.so`.
+- The CMake link command keeps the mbedTLS archive group ordered as
+  `libmbedtls.a`, `libmbedx509.a`, `libmbedcrypto.a`, `libeverest.a`, then
+  `libp256m.a`.
+- `:ffmpeg:verifyReleaseAar` and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` mbedTLS output package.
+
+Verified GPL-enabled command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx264
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/libx264.a` exists.
+- FFmpeg config enables `CONFIG_GPL` and `CONFIG_LIBX264`.
+- FFmpeg configure reports `License: GPL version 2 or later`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, or `libx264.so`.
+- The CMake link command folds `libx264.a` into `libffmpeg.so`.
+- `:ffmpeg:verifyReleaseAar` and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` GPL output package.
+
+Additional verified GPL-enabled command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx265
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/libx265.a` exists.
+- FFmpeg config enables `CONFIG_GPL` and `CONFIG_LIBX265`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, `libx265.so`, or `libc++_shared.so`.
+- The CMake link command folds `libx265.a` into `libffmpeg.so`.
+- The CMake wrapper links Android's static C++ runtime support (`c++_static`
+  and `c++abi`) so C++ external archives such as `libx265.a` do not introduce a
+  `libc++_shared.so` package dependency.
+- `:app:assembleDebug`, `:app:assembleDebugAndroidTest`,
+  `:ffmpeg:verifyReleaseAar`, and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` GPL output package.
+
+Additional verified GPL-enabled combination:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx264 --enable-libx265
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/` contains both `libx264.a` and `libx265.a`.
+- FFmpeg config enables `CONFIG_GPL`, `CONFIG_LIBX264`, and `CONFIG_LIBX265`.
+- FFmpeg configure reports `License: GPL version 2 or later`.
+- `output/android/arm64-v8a/` contains `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, `libx264.so`, `libx265.so`, or `libc++_shared.so`.
+- The CMake link command folds `libx264.a` and `libx265.a` into
+  `libffmpeg.so` and links Android's static C++ runtime support.
+- `:app:assembleDebug`, `:app:assembleDebugAndroidTest`,
+  `:ffmpeg:verifyReleaseAar`, and `:ffmpeg:verifyAbiSplitAars` pass for the
+  current `arm64-v8a` combined GPL output package.
+
 Remaining external-library work:
 
-- Validate more LGPL libraries with transitive archives.
-- Validate GPL-enabled builds separately and document the resulting licensing
-  obligations.
-- Replace the current sorted archive glob with explicit ordering if a library
-  combination exposes link-order sensitivity.
+- Validate broader `-all-free` or less-common LGPL component sets, such as
+  `libaom`, `libdav1d`, `libfreetype`/`libfribidi`, and `libbluray`, when
+  release scope requires them.
+- Validate larger GPL-enabled sets beyond the verified `libx264` plus `libx265`
+  combination if more GPL components are added later.
 
 ## Open Questions
 
 - Should `libffmpeg.so` include all default FFmpeg components, or should the
   first CMake version use a reduced codec/muxer/filter set?
 - Which CLI commands must be supported first in the sample?
-- Is GPL support required in the first release path, or should the first
-  deliverable stay LGPL-only?
+- Should the first published release remain LGPL-only, or should GPL-enabled
+  artifacts be published under separate coordinates such as
+  `ffmpeg-android-gpl`?

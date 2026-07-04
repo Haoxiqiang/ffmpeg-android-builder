@@ -1,2 +1,4 @@
 -keep class com.haoxiqiang.ffmpeg.FFmpeg { *; }
 -keep class com.haoxiqiang.ffmpeg.FFmpeg$Result { *; }
+-keep class com.haoxiqiang.ffmpeg.FFmpeg$LogCallback { *; }
+-keep class com.haoxiqiang.ffmpeg.FFmpeg$ProgressCallback { *; }

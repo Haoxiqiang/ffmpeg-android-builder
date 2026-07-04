@@ -33,10 +33,43 @@ if(DEFINED FFMPEG_EXTERNAL_ROOT)
   set(FFMPEG_EXTERNAL_LIB_DIR "${FFMPEG_EXTERNAL_ROOT}/lib")
 
   if(EXISTS "${FFMPEG_EXTERNAL_LIB_DIR}")
-    file(GLOB FFMPEG_EXTERNAL_ARCHIVES
+    file(GLOB FFMPEG_EXTERNAL_ARCHIVE_CANDIDATES
       "${FFMPEG_EXTERNAL_LIB_DIR}/*.a"
     )
-    list(SORT FFMPEG_EXTERNAL_ARCHIVES)
+    list(SORT FFMPEG_EXTERNAL_ARCHIVE_CANDIDATES)
+
+    set(FFMPEG_EXTERNAL_ARCHIVE_ORDER
+      libaom.a
+      libdav1d.a
+      libmp3lame.a
+      libopus.a
+      libtwolame.a
+      libspeex.a
+      libvpx.a
+      libwebpdemux.a
+      libwebpmux.a
+      libwebp.a
+      libsharpyuv.a
+      libbluray.a
+      libfreetype.a
+      libfribidi.a
+      libxml2.a
+      libx264.a
+      libx265.a
+      libmbedtls.a
+      libmbedx509.a
+      libmbedcrypto.a
+    )
+
+    foreach(FFMPEG_EXTERNAL_ARCHIVE_NAME IN LISTS FFMPEG_EXTERNAL_ARCHIVE_ORDER)
+      set(FFMPEG_EXTERNAL_ARCHIVE_PATH "${FFMPEG_EXTERNAL_LIB_DIR}/${FFMPEG_EXTERNAL_ARCHIVE_NAME}")
+      if(EXISTS "${FFMPEG_EXTERNAL_ARCHIVE_PATH}")
+        list(APPEND FFMPEG_EXTERNAL_ARCHIVES "${FFMPEG_EXTERNAL_ARCHIVE_PATH}")
+        list(REMOVE_ITEM FFMPEG_EXTERNAL_ARCHIVE_CANDIDATES "${FFMPEG_EXTERNAL_ARCHIVE_PATH}")
+      endif()
+    endforeach()
+
+    list(APPEND FFMPEG_EXTERNAL_ARCHIVES ${FFMPEG_EXTERNAL_ARCHIVE_CANDIDATES})
   endif()
 endif()
 
@@ -80,13 +113,34 @@ target_link_libraries(ffmpeg PRIVATE
   android
   log
   mediandk
+  c++_static
+  c++abi
   z
   m
   atomic
 )
 
+set(FFMPEG_ANDROID_CLI_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_android_cli.c")
+file(READ "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg.c" FFMPEG_CLI_MAIN_SOURCE)
+file(WRITE "${FFMPEG_ANDROID_CLI_SOURCE}" "${FFMPEG_CLI_MAIN_SOURCE}")
+file(APPEND "${FFMPEG_ANDROID_CLI_SOURCE}" [=[
+
+void ffmpeg_android_cli_reset_state(void)
+{
+    received_sigterm = 0;
+    received_nb_signals = 0;
+    atomic_store(&transcode_init_done, 0);
+    ffmpeg_exited = 0;
+}
+
+void ffmpeg_android_cli_cancel(void)
+{
+    sigterm_handler(SIGINT);
+}
+]=])
+
 set(FFMPEG_CLI_SOURCES
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg.c"
+  "${FFMPEG_ANDROID_CLI_SOURCE}"
   "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_dec.c"
   "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_demux.c"
   "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_enc.c"
@@ -136,7 +190,7 @@ target_include_directories(ffmpeg_jni PRIVATE
   "${FFMPEG_STATIC_ROOT}/include"
 )
 
-set_source_files_properties("${FFMPEG_SOURCE_DIR}/fftools/ffmpeg.c" PROPERTIES
+set_source_files_properties("${FFMPEG_ANDROID_CLI_SOURCE}" PROPERTIES
   COMPILE_DEFINITIONS "main=ffmpeg_android_cli_main"
 )
 

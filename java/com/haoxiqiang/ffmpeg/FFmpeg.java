@@ -16,6 +16,12 @@ public final class FFmpeg {
 
     public static native int execute(String[] args);
 
+    public static native void setLogCallback(LogCallback callback);
+
+    public static native void setProgressCallback(ProgressCallback callback);
+
+    public static native void cancel();
+
     public static Result executeWithOutput(String[] args) {
         String[] result = executeForResult(args);
         if (result == null || result.length < 2) {
@@ -25,6 +31,14 @@ public final class FFmpeg {
     }
 
     private static native String[] executeForResult(String[] args);
+
+    public interface LogCallback {
+        void onLog(int level, String message);
+    }
+
+    public interface ProgressCallback {
+        void onProgress(String key, String value);
+    }
 
     public static final class Result {
         public final int exitCode;

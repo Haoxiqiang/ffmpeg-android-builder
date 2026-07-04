@@ -21,6 +21,8 @@ import android.widget.TextView;
 
 import com.haoxiqiang.ffmpeg.FFmpeg;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -57,12 +59,25 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(createContentView());
+        FFmpeg.setLogCallback((level, message) -> {
+            if (level <= 24 && message != null && !message.trim().isEmpty()) {
+                mainHandler.post(() -> appendLog("native: " + shorten(message.trim())));
+            }
+        });
+        FFmpeg.setProgressCallback((key, value) -> {
+            if ("out_time".equals(key) || "progress".equals(key)) {
+                mainHandler.post(() -> setStatus(key + "=" + value, COLOR_WARNING));
+            }
+        });
         showVersion();
         appendLog("Ready");
+        prepareSampleMedia();
     }
 
     @Override
     protected void onDestroy() {
+        FFmpeg.setLogCallback(null);
+        FFmpeg.setProgressCallback(null);
         executorService.shutdownNow();
         super.onDestroy();
     }
@@ -195,6 +210,8 @@ public final class MainActivity extends Activity {
         addPreset(row, "Formats", "-hide_banner -formats");
         addPreset(row, "Codecs", "-hide_banner -codecs");
         addPreset(row, "Filters", "-hide_banner -filters");
+        addSamplePreset(row, "Probe WAV", false);
+        addSamplePreset(row, "Transcode WAV", true);
 
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.addView(scroller, matchWrap());
@@ -207,8 +224,42 @@ public final class MainActivity extends Activity {
         row.addView(button, withRightMargin(wrapWrap(), 8));
     }
 
+    private void addSamplePreset(LinearLayout row, String title, boolean transcode) {
+        Button button = secondaryButton(title);
+        button.setOnClickListener(view -> {
+            try {
+                String command = transcode
+                        ? SampleMedia.transcodeCommand(this)
+                        : SampleMedia.probeCommand(this);
+                commandInput.setText(command);
+                appendLog("Sample input: " + SampleMedia.inputWav(this).getAbsolutePath());
+                if (transcode) {
+                    appendLog("Sample output: " + SampleMedia.outputWav(this).getAbsolutePath());
+                }
+            } catch (IOException exception) {
+                setStatus("Sample error", COLOR_ERROR);
+                appendLog("Sample media error: " + exception.getMessage());
+            }
+        });
+        row.addView(button, withRightMargin(wrapWrap(), 8));
+    }
+
     private void showVersion() {
         versionView.setText("FFmpeg " + FFmpeg.version());
+    }
+
+    private void prepareSampleMedia() {
+        executorService.execute(() -> {
+            try {
+                File input = SampleMedia.ensureInputWav(this);
+                mainHandler.post(() -> appendLog("Sample media ready: " + input.getAbsolutePath()));
+            } catch (IOException exception) {
+                mainHandler.post(() -> {
+                    setStatus("Sample error", COLOR_ERROR);
+                    appendLog("Sample media error: " + exception.getMessage());
+                });
+            }
+        });
     }
 
     private void runCommand() {
@@ -354,6 +405,13 @@ public final class MainActivity extends Activity {
         }
         clipboardManager.setPrimaryClip(ClipData.newPlainText("FFmpeg sample output", logBuffer.toString()));
         setStatus("Copied", COLOR_SUCCESS);
+    }
+
+    private String shorten(String value) {
+        if (value.length() <= 240) {
+            return value;
+        }
+        return value.substring(0, 240);
     }
 
     private LinearLayout panel() {
