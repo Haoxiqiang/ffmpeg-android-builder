@@ -68,7 +68,7 @@ for argument in "$@"; do
     ;;
   --profile=cloak-remux | --profile=cloak)
     FFMPEG_BUILD_PROFILE=cloak-remux
-    FFMPEG_PROFILE_CONFIGURATION_FLAGS+=" --disable-autodetect --enable-small --enable-version3 --disable-doc --disable-htmlpages"
+    FFMPEG_PROFILE_CONFIGURATION_FLAGS+=" --disable-autodetect --enable-small --enable-version3 --disable-doc --disable-htmlpages --disable-indev=android_camera"
     ;;
   # Checkout the particular tag in the FFmpeg's git repository
   --source-git-tag=*)
