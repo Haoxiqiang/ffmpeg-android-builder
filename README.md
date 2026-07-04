@@ -41,8 +41,8 @@ Implemented:
   - links FFmpeg static archives into `libffmpeg.so`
   - builds `libffmpeg_jni.so`
   - supports outputting to `output/android/<abi>/`
-  - verified for `arm64-v8a` and `x86_64` without split FFmpeg shared-library
-    dependencies
+  - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` without
+    split FFmpeg shared-library dependencies
 - Java wrapper:
   - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
   - loads `ffmpeg` and `ffmpeg_jni`
@@ -63,13 +63,12 @@ Implemented:
   - runs the static FFmpeg build
   - runs the CMake shared/JNI build
   - validates dynamic dependencies and text relocations
-  - verified for `arm64-v8a` and `x86_64`
+  - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`
 
 Not yet implemented:
 
 - async execution, cancellation, log callback, progress callback
 - external-library support in the new static/CMake path
-- remaining ABI validation for `armeabi-v7a` and `x86`
 
 ## Repository Layout
 
@@ -202,6 +201,14 @@ output/android/arm64-v8a/libffmpeg.so
 output/android/arm64-v8a/libffmpeg_jni.so
 output/android/x86_64/libffmpeg.so
 output/android/x86_64/libffmpeg_jni.so
+```
+
+The vanilla CMake path has also been locally verified for the remaining ABIs
+with single-ABI commands:
+
+```bash
+./ffmpeg-android-maker-cmake.sh -abis=armeabi-v7a
+./ffmpeg-android-maker-cmake.sh -abis=x86
 ```
 
 It also checks that the CMake output does not contain `TEXTREL` and does not

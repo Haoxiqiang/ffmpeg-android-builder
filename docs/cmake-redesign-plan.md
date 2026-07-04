@@ -417,8 +417,7 @@ Remaining sample work:
 
 ### Phase 5: Unified Entry and Multi-ABI Validation
 
-Status: in progress. The unified entry is complete and verified for
-`arm64-v8a` and `x86_64`; remaining ABI validation is `armeabi-v7a` and `x86`.
+Status: complete for the vanilla FFmpeg CMake path across all supported ABIs.
 
 Implemented foundation:
 
@@ -445,7 +444,7 @@ Implementation notes:
   selections, so the static prebuild and CMake wrapper build now operate on
   the same selected ABI list.
 
-Verified command:
+Verified package-shape command:
 
 ```bash
 ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
@@ -462,8 +461,30 @@ output/android/x86_64/libffmpeg.so
 output/android/x86_64/libffmpeg_jni.so
 ```
 
+Verified additional ABI commands:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=armeabi-v7a
+
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=x86
+```
+
+Verified additional ABI output:
+
+```text
+output/android/armeabi-v7a/libffmpeg.so
+output/android/armeabi-v7a/libffmpeg_jni.so
+output/android/x86/libffmpeg.so
+output/android/x86/libffmpeg_jni.so
+```
+
 Dynamic dependency inspection did not find `TEXTREL` and did not find split
-FFmpeg shared-library dependencies.
+FFmpeg shared-library dependencies for `arm64-v8a`, `armeabi-v7a`, `x86_64`,
+or `x86`.
 
 Acceptance:
 
@@ -472,7 +493,6 @@ Acceptance:
 
 Remaining work:
 
-- validate `armeabi-v7a` and `x86`
 - wire external-library flags into the static/CMake path
 
 ### Phase 6: Release Packaging and SDK Surface
