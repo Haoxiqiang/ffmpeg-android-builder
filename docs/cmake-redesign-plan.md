@@ -515,6 +515,8 @@ Implemented work:
   - Java wrapper classes
   - `jni/<abi>/libffmpeg.so`
   - `jni/<abi>/libffmpeg_jni.so`
+  - `assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt`
+  - `assets/ffmpeg/NOTICE.txt`
 - The sample app now depends on `project(":ffmpeg")` instead of directly
   attaching root Java sources and native libraries.
 - The library module references Java sources from `../../java`.
@@ -540,6 +542,8 @@ sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar
 Verified AAR contents:
 
 ```text
+assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt
+assets/ffmpeg/NOTICE.txt
 classes.jar
 jni/arm64-v8a/libffmpeg.so
 jni/arm64-v8a/libffmpeg_jni.so
@@ -567,7 +571,6 @@ Remaining packaging work:
 
 - Decide final Maven coordinates and versioning.
 - Decide whether release artifacts should additionally support ABI-split AARs.
-- Add license metadata into the package.
 - Add a published artifact verification task or script.
 
 ### Phase 7: External Libraries in CMake Path

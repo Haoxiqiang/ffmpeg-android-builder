@@ -1,0 +1,23 @@
+FFmpeg Android CMake Maker Notice
+
+This Android library packages Java wrapper classes and native FFmpeg runtime
+libraries produced by this repository.
+
+The build scripts and Java/JNI wrapper code in this repository are distributed
+under the MIT License. See LICENSE-BUILD-SCRIPTS.txt.
+
+The packaged native libraries include FFmpeg and may include FFmpeg-supported
+external libraries selected at build time. FFmpeg and those external libraries
+carry their own license obligations. The default non-GPL build is intended for
+LGPL-compatible FFmpeg usage, while enabling GPL libraries such as libx264 or
+libx265 changes the resulting binary licensing obligations.
+
+Before publishing or redistributing an AAR, verify the exact FFmpeg
+configuration and license of the packaged native libraries. FFmpeg license
+details are available from the packaged runtime with:
+
+  FFmpeg.executeWithOutput(new String[] {"-L"})
+
+Also provide any source, notices, and relinking materials required by the
+licenses of FFmpeg and the enabled external libraries for the exact binary
+configuration being distributed.

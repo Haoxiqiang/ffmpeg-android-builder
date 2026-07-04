@@ -324,12 +324,15 @@ The Android library module:
 - lives under `sample-java/ffmpeg`
 - references the Java wrapper from `../../java`
 - packages native libraries from `../../output/android`
+- packages notice and build-script license metadata under `assets/ffmpeg/`
 - produces `sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar`
 
 The verified release AAR contains:
 
 ```text
 classes.jar
+assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt
+assets/ffmpeg/NOTICE.txt
 jni/arm64-v8a/libffmpeg.so
 jni/arm64-v8a/libffmpeg_jni.so
 jni/x86_64/libffmpeg.so
@@ -392,7 +395,8 @@ The active implementation plan is:
 ## License
 
 This fork keeps the original project's MIT-licensed build scripts. See
-`LICENSE.txt`.
+`LICENSE.txt`. The Android library module also packages this build-script
+license and a redistribution notice under `assets/ffmpeg/`.
 
 Produced FFmpeg binaries have their own license obligations. The current first
 path is intended to stay LGPL-only by default. Enabling GPL libraries such as
