@@ -654,6 +654,11 @@ Remaining packaging work:
 Status: complete for the verified `libopus`, `libwebp`, `libxml2`, `libx264`,
 and `libx265` validation paths listed below.
 
+For Cloak/Quetta's FFmpegKit replacement planning, see
+`docs/cloak-integration-plan.md`. The `--profile=cloak-remux` profile keeps the
+current replacement LGPL-only and focused on HLS/TS-to-MP4 remuxing rather than
+GPL codec coverage.
+
 The legacy Bash path supports multiple external libraries. The static/CMake
 aggregation path now reuses the existing argument parser and component scripts
 for enabled external libraries.

@@ -74,6 +74,13 @@ Current verified CMake path:
 | GPL-enabled combined build | `./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libx264 --enable-libx265` | Verified for `arm64-v8a` |
 | Additional GPL-enabled builds | larger GPL sets beyond `libx264` plus `libx265`, if more GPL components are added | Pending |
 
+Cloak/Quetta can use the focused remux profile documented in
+`docs/cloak-integration-plan.md`:
+
+```bash
+./ffmpeg-android-maker-cmake.sh --profile=cloak-remux
+```
+
 After every CMake external-library build:
 
 - Confirm `output/android/<abi>/libffmpeg.so` and `libffmpeg_jni.so` exist.

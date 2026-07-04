@@ -8,10 +8,13 @@
 # See the end of this file for more description.
 ABIS_TO_BUILD=()
 API_LEVEL=21
+API_LEVEL_EXPLICIT=false
 SOURCE_TYPE=TAR
 SOURCE_VALUE=8.1.2
 EXTERNAL_LIBRARIES=()
 FFMPEG_GPL_ENABLED=false
+FFMPEG_BUILD_PROFILE=
+FFMPEG_PROFILE_CONFIGURATION_FLAGS=
 
 # All FREE libraries that are supported
 SUPPORTED_LIBRARIES_FREE=(
@@ -61,6 +64,11 @@ for argument in "$@"; do
   # Use this value as Android platform version during compilation.
   --android-api-level=* | -android=*)
     API_LEVEL="${argument#*=}"
+    API_LEVEL_EXPLICIT=true
+    ;;
+  --profile=cloak-remux | --profile=cloak)
+    FFMPEG_BUILD_PROFILE=cloak-remux
+    FFMPEG_PROFILE_CONFIGURATION_FLAGS+=" --disable-autodetect --enable-small --enable-version3 --disable-doc --disable-htmlpages"
     ;;
   # Checkout the particular tag in the FFmpeg's git repository
   --source-git-tag=*)
@@ -143,7 +151,15 @@ done
 # The x86 is the first, because it is more likely to have Text Relocations.
 # In this case the rest ABIs will not be assembled at all.
 if [ ${#ABIS_TO_BUILD[@]} -eq 0 ]; then
-  ABIS_TO_BUILD=("x86" "x86_64" "armeabi-v7a" "arm64-v8a")
+  if [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ]; then
+    ABIS_TO_BUILD=("armeabi-v7a" "arm64-v8a")
+  else
+    ABIS_TO_BUILD=("x86" "x86_64" "armeabi-v7a" "arm64-v8a")
+  fi
+fi
+
+if [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ] && [ "$API_LEVEL_EXPLICIT" = false ]; then
+  API_LEVEL=26
 fi
 # The FFmpeg will be build for ABIs in this list
 export FFMPEG_ABIS_TO_BUILD=${ABIS_TO_BUILD[@]}
@@ -151,6 +167,10 @@ export FFMPEG_ABIS_TO_BUILD=${ABIS_TO_BUILD[@]}
 # Saving the information FFmpeg's source code downloading
 export FFMPEG_SOURCE_TYPE=$SOURCE_TYPE
 export FFMPEG_SOURCE_VALUE=$SOURCE_VALUE
+
+# Optional build profile selected by the command line.
+export FFMPEG_BUILD_PROFILE=$FFMPEG_BUILD_PROFILE
+export FFMPEG_PROFILE_CONFIGURATION_FLAGS=$FFMPEG_PROFILE_CONFIGURATION_FLAGS
 
 # A list of external libraries to build into the FFmpeg
 # Elements from this list are used for strings substitution

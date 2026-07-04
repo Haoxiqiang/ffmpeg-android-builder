@@ -82,7 +82,7 @@ export FAM_YASM=${TOOLCHAIN_PATH}/bin/yasm
 export FFMPEG_EXTRA_LD_FLAGS=
 
 # A variable to which certain dependencies can add addtional arguments during ffmpeg build.sh
-export EXTRA_BUILD_CONFIGURATION_FLAGS=
+export EXTRA_BUILD_CONFIGURATION_FLAGS="$FFMPEG_PROFILE_CONFIGURATION_FLAGS"
 
 export INSTALL_DIR=${BUILD_DIR_EXTERNAL}/${ANDROID_ABI}
 
