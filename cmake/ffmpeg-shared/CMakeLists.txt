@@ -54,3 +54,20 @@ target_link_libraries(ffmpeg PRIVATE
   m
   atomic
 )
+
+add_library(ffmpeg_jni SHARED ffmpeg_jni.c)
+
+if(DEFINED FFMPEG_OUTPUT_DIR)
+  set_target_properties(ffmpeg_jni PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${FFMPEG_OUTPUT_DIR}"
+  )
+endif()
+
+target_include_directories(ffmpeg_jni PRIVATE
+  "${FFMPEG_STATIC_ROOT}/include"
+)
+
+target_link_libraries(ffmpeg_jni PRIVATE
+  ffmpeg
+  log
+)

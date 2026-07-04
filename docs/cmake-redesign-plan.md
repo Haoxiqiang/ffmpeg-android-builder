@@ -275,7 +275,20 @@ Acceptance:
 
 ### Phase 3: JNI Library
 
-Status: next.
+Status: complete for the initial JNI load/version path.
+
+Implemented files:
+
+```text
+cmake/ffmpeg-shared/ffmpeg_jni.c
+java/com/haoxiqiang/ffmpeg/FFmpeg.java
+```
+
+Verified output:
+
+```text
+output/android/arm64-v8a/libffmpeg_jni.so
+```
 
 - Add `libffmpeg_jni.so` CMake target.
 - Implement `FFmpeg.version()`.
@@ -283,15 +296,34 @@ Status: next.
 - Link `ffmpeg_jni` against `ffmpeg`.
 - Route basic native logs to logcat.
 
+Implementation notes:
+
+- `libffmpeg_jni.so` depends on `libffmpeg.so` and `liblog.so`.
+- Java class name is `com.haoxiqiang.ffmpeg.FFmpeg`.
+- `FFmpeg.version()` returns FFmpeg's `av_version_info()`.
+- `FFmpeg.execute(new String[] {"-version"})` logs the FFmpeg version and
+  returns `0`.
+- Other commands currently return `-38` (`RESULT_UNSUPPORTED`) until the
+  FFmpeg `fftools` command path is integrated.
+
 Acceptance:
 
 - `output/android/arm64-v8a/libffmpeg_jni.so` exists.
 - Java can call `FFmpeg.version()`.
 - A simple FFmpeg command returns a meaningful exit code.
 
+Remaining CLI work:
+
+- identify the correct FFmpeg 8.1.2 `fftools` entry points
+- include or adapt `fftools` sources in the JNI target
+- reset global CLI state between invocations
+- map Java `String[]` to native `argv`
+- route FFmpeg logs and progress to Java callbacks
+- define cancellation behavior
+
 ### Phase 4: Java Sample App
 
-Status: planned.
+Status: next.
 
 - Create Java-only Android sample project.
 - Add Java wrapper class for JNI methods.

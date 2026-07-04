@@ -39,17 +39,21 @@ Implemented:
 - CMake wrapper project:
   - `cmake/ffmpeg-shared/`
   - links FFmpeg static archives into `libffmpeg.so`
+  - builds `libffmpeg_jni.so`
   - supports outputting to `output/android/<abi>/`
   - verified for `arm64-v8a` without split FFmpeg shared-library dependencies
+- Java wrapper:
+  - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
+  - loads `ffmpeg` and `ffmpeg_jni`
+  - exposes `version()` and `execute(String[] args)`
 
 In progress:
 
-- adding `libffmpeg_jni.so`
+- wiring full FFmpeg CLI execution through JNI
 - adding the Java sample app
 
 Not yet implemented:
 
-- JNI CLI wrapper
 - async execution, cancellation, log callback, progress callback
 - AAR packaging
 - external-library support in the new static/CMake path
@@ -185,6 +189,7 @@ Expected output:
 
 ```text
 output/android/arm64-v8a/libffmpeg.so
+output/android/arm64-v8a/libffmpeg_jni.so
 ```
 
 The CMake wrapper currently links:
@@ -193,6 +198,17 @@ The CMake wrapper currently links:
 - Android system libraries: `android`, `log`, `mediandk`, `z`, `m`, `atomic`
 - Android 15 16 KB page size linker flag:
   - `-Wl,-z,max-page-size=16384`
+
+The current JNI wrapper provides:
+
+```java
+String version = FFmpeg.version();
+int result = FFmpeg.execute(new String[] {"-version"});
+```
+
+`execute("-version")` returns `0`. Other CLI commands currently return
+`FFmpeg.RESULT_UNSUPPORTED` until the `fftools` command path is wired into
+`libffmpeg_jni.so`.
 
 ## Design Notes
 
