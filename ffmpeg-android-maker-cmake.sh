@@ -47,6 +47,9 @@ do
 
   "${CMAKE_EXECUTABLE}" --build "${CMAKE_BUILD_DIR}" || exit 1
 
+  "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/${HOST_TAG}/bin/llvm-strip" \
+    --strip-unneeded "${CMAKE_OUTPUT_DIR}/libffmpeg.so" "${CMAKE_OUTPUT_DIR}/libffmpeg_jni.so" || exit 1
+
   "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/${HOST_TAG}/bin/llvm-readelf" \
     --dynamic "${CMAKE_OUTPUT_DIR}/libffmpeg.so" "${CMAKE_OUTPUT_DIR}/libffmpeg_jni.so" \
     | grep 'TEXTREL\|NEEDED' > "${BUILD_DIR}/cmake/ffmpeg-shared/${ABI}-dynamic.txt"

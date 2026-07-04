@@ -61,12 +61,46 @@ Profile behavior:
   - `--enable-version3`
   - `--disable-doc`
   - `--disable-htmlpages`
+  - `--disable-indev=android_camera`
 
 Explicit command-line arguments still override profile defaults:
 
 ```bash
 ./ffmpeg-android-maker-cmake.sh --profile=cloak-remux -abis=arm64-v8a -android=28
 ```
+
+## Minimal Remux Profile
+
+Use the minimal profile when binary size is more important than broad FFmpeg
+feature coverage:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh --profile=cloak-remux-min
+```
+
+The minimal profile starts from the friendly profile defaults, then adds
+`--disable-everything` and explicitly enables only the Cloak remux surface:
+
+- protocols: `file`, `pipe`
+- demuxers: `aac`, `ac3`, `eac3`, `h264`, `hevc`, `hls`, `m4v`, `mov`, `mp3`,
+  `mpegts`
+- muxers: `ipod`, `mov`, `mp4`
+- parsers: `aac`, `ac3`, `h264`, `hevc`, `mpegaudio`
+- decoders: `aac`, `ac3`, `eac3`, `h264`, `hevc`, `mp3`
+- bitstream filters: `aac_adtstoasc`, `h264_mp4toannexb`,
+  `hevc_mp4toannexb`
+
+This profile is intended to support Cloak's copy-remux command shape:
+
+```text
+-i <videoPath> [-i <audioPath> -map 0:v -map 1:a] -c copy -movflags +faststart -y <outputMp4Path>
+```
+
+It is not intended to pass the broader sample app regression suite because it
+does not include lavfi, transcoding filters, broad codec coverage, or device
+input.
 
 ## Intentional Differences from FFmpegKit
 

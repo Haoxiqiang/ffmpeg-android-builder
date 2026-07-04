@@ -15,6 +15,14 @@ EXTERNAL_LIBRARIES=()
 FFMPEG_GPL_ENABLED=false
 FFMPEG_BUILD_PROFILE=
 FFMPEG_PROFILE_CONFIGURATION_FLAGS=
+CLOAK_REMUX_BASE_CONFIGURATION_FLAGS=" --disable-autodetect --enable-small --enable-version3 --disable-doc --disable-htmlpages --disable-indev=android_camera"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS=" --disable-everything"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-protocol=file,pipe"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-demuxer=aac,ac3,eac3,h264,hevc,hls,m4v,mov,mp3,mpegts"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-muxer=ipod,mov,mp4"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-parser=aac,ac3,h264,hevc,mpegaudio"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-decoder=aac,ac3,eac3,h264,hevc,mp3"
+CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb"
 
 # All FREE libraries that are supported
 SUPPORTED_LIBRARIES_FREE=(
@@ -68,7 +76,11 @@ for argument in "$@"; do
     ;;
   --profile=cloak-remux | --profile=cloak)
     FFMPEG_BUILD_PROFILE=cloak-remux
-    FFMPEG_PROFILE_CONFIGURATION_FLAGS+=" --disable-autodetect --enable-small --enable-version3 --disable-doc --disable-htmlpages --disable-indev=android_camera"
+    FFMPEG_PROFILE_CONFIGURATION_FLAGS+="$CLOAK_REMUX_BASE_CONFIGURATION_FLAGS"
+    ;;
+  --profile=cloak-remux-min | --profile=cloak-min)
+    FFMPEG_BUILD_PROFILE=cloak-remux-min
+    FFMPEG_PROFILE_CONFIGURATION_FLAGS+="$CLOAK_REMUX_BASE_CONFIGURATION_FLAGS$CLOAK_REMUX_MIN_CONFIGURATION_FLAGS"
     ;;
   # Checkout the particular tag in the FFmpeg's git repository
   --source-git-tag=*)
@@ -151,14 +163,14 @@ done
 # The x86 is the first, because it is more likely to have Text Relocations.
 # In this case the rest ABIs will not be assembled at all.
 if [ ${#ABIS_TO_BUILD[@]} -eq 0 ]; then
-  if [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ]; then
+  if [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ] || [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux-min" ]; then
     ABIS_TO_BUILD=("armeabi-v7a" "arm64-v8a")
   else
     ABIS_TO_BUILD=("x86" "x86_64" "armeabi-v7a" "arm64-v8a")
   fi
 fi
 
-if [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ] && [ "$API_LEVEL_EXPLICIT" = false ]; then
+if { [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ] || [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux-min" ]; } && [ "$API_LEVEL_EXPLICIT" = false ]; then
   API_LEVEL=26
 fi
 # The FFmpeg will be build for ABIs in this list
