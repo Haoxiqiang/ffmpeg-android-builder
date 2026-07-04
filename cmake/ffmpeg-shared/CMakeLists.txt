@@ -27,6 +27,19 @@ if(NOT EXISTS "${FFMPEG_BUILD_DIR}/config.h")
 endif()
 
 set(FFMPEG_STATIC_LIB_DIR "${FFMPEG_STATIC_ROOT}/lib")
+set(FFMPEG_EXTERNAL_ARCHIVES)
+
+if(DEFINED FFMPEG_EXTERNAL_ROOT)
+  set(FFMPEG_EXTERNAL_LIB_DIR "${FFMPEG_EXTERNAL_ROOT}/lib")
+
+  if(EXISTS "${FFMPEG_EXTERNAL_LIB_DIR}")
+    file(GLOB FFMPEG_EXTERNAL_ARCHIVES
+      "${FFMPEG_EXTERNAL_LIB_DIR}/*.a"
+    )
+    list(SORT FFMPEG_EXTERNAL_ARCHIVES)
+  endif()
+endif()
+
 set(FFMPEG_ARCHIVES
   "${FFMPEG_STATIC_LIB_DIR}/libavdevice.a"
   "${FFMPEG_STATIC_LIB_DIR}/libavfilter.a"
@@ -59,6 +72,7 @@ target_link_options(ffmpeg PRIVATE
   "-Wl,-z,max-page-size=16384"
   "-Wl,--whole-archive"
   ${FFMPEG_ARCHIVES}
+  ${FFMPEG_EXTERNAL_ARCHIVES}
   "-Wl,--no-whole-archive"
 )
 

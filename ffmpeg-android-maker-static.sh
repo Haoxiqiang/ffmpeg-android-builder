@@ -46,8 +46,9 @@ function checkStaticTextRelocations() {
   fi
 }
 
-# Clearing only static outputs, keeping the existing shared build tree intact.
+# Clearing static and external outputs, keeping the existing shared build tree intact.
 rm -rf ${BUILD_DIR_FFMPEG_STATIC}
+rm -rf ${BUILD_DIR_EXTERNAL}
 rm -rf ${OUTPUT_DIR}/static
 mkdir -p ${STATS_DIR}
 rm -f ${STATS_DIR}/text-relocations-static.txt
@@ -55,29 +56,43 @@ rm -f ${STATS_DIR}/text-relocations-static.txt
 source ${SCRIPTS_DIR}/export-host-variables.sh
 source ${SCRIPTS_DIR}/parse-arguments.sh
 
-if [[ -n "${FFMPEG_EXTERNAL_LIBRARIES}" ]]; then
-  echo "The static FFmpeg entry currently supports vanilla FFmpeg only."
-  echo "External libraries will be wired after the single libffmpeg.so path is stable."
-  exit 1
-fi
+COMPONENTS_TO_BUILD=("${EXTERNAL_LIBRARIES[@]}" "ffmpeg")
 
-echo "Getting source code of the component: ffmpeg"
-SOURCE_DIR_FOR_COMPONENT=${SOURCES_DIR}/ffmpeg
-mkdir -p ${SOURCE_DIR_FOR_COMPONENT}
-cd ${SOURCE_DIR_FOR_COMPONENT}
-source ${SCRIPTS_DIR}/ffmpeg/download.sh
+for COMPONENT in ${COMPONENTS_TO_BUILD[@]}
+do
+  echo "Getting source code of the component: ${COMPONENT}"
+  SOURCE_DIR_FOR_COMPONENT=${SOURCES_DIR}/${COMPONENT}
 
-if [[ -z "${SOURCES_DIR_ffmpeg}" ]]; then
-  export SOURCES_DIR_ffmpeg=${SOURCE_DIR_FOR_COMPONENT}
-fi
+  mkdir -p ${SOURCE_DIR_FOR_COMPONENT}
+  cd ${SOURCE_DIR_FOR_COMPONENT}
 
-cd ${BASE_DIR}
+  source ${SCRIPTS_DIR}/${COMPONENT}/download.sh
+
+  COMPONENT_SOURCES_DIR_VARIABLE=SOURCES_DIR_${COMPONENT}
+  if [[ -z "${!COMPONENT_SOURCES_DIR_VARIABLE}" ]]; then
+     export SOURCES_DIR_${COMPONENT}=${SOURCE_DIR_FOR_COMPONENT}
+  fi
+
+  cd ${BASE_DIR}
+done
 
 for ABI in ${FFMPEG_ABIS_TO_BUILD[@]}
 do
   source ${SCRIPTS_DIR}/export-build-variables.sh ${ABI}
 
+  for COMPONENT in ${EXTERNAL_LIBRARIES[@]}
+  do
+    echo "Building static dependency for ABI ${ANDROID_ABI}: ${COMPONENT}"
+    COMPONENT_SOURCES_DIR_VARIABLE=SOURCES_DIR_${COMPONENT}
+
+    cd ${!COMPONENT_SOURCES_DIR_VARIABLE}
+    source ${SCRIPTS_DIR}/${COMPONENT}/build.sh || exit 1
+
+    cd ${BASE_DIR}
+  done
+
   echo "Building static FFmpeg for ABI: ${ANDROID_ABI}"
+  cd ${SOURCES_DIR_ffmpeg}
   source ${SCRIPTS_DIR}/ffmpeg/build-static.sh || exit 1
 
   cd ${BASE_DIR}

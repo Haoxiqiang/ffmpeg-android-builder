@@ -39,10 +39,12 @@ Implemented:
 - CMake wrapper project:
   - `cmake/ffmpeg-shared/`
   - links FFmpeg static archives into `libffmpeg.so`
+  - folds enabled external static libraries into `libffmpeg.so`
   - builds `libffmpeg_jni.so`
   - supports outputting to `output/android/<abi>/`
   - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` without
     split FFmpeg shared-library dependencies
+  - verified for `arm64-v8a` with `--enable-libopus`
 - Java wrapper:
   - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
   - loads `ffmpeg` and `ffmpeg_jni`
@@ -68,7 +70,7 @@ Implemented:
 Not yet implemented:
 
 - async execution, cancellation, log callback, progress callback
-- external-library support in the new static/CMake path
+- broad external-library validation beyond the initial `libopus` path
 
 ## Repository Layout
 
@@ -248,6 +250,8 @@ output/android/arm64-v8a/libffmpeg_jni.so
 The CMake wrapper currently links:
 
 - FFmpeg static archives with `--whole-archive`
+- enabled external static archives installed under `build/external/<abi>/lib`
+  with `--whole-archive`
 - Android system libraries: `android`, `log`, `mediandk`, `z`, `m`, `atomic`
 - Android 15 16 KB page size linker flag:
   - `-Wl,-z,max-page-size=16384`
@@ -273,6 +277,34 @@ Remaining JNI work:
 - progress callback
 - stronger guarantees around repeated command execution and global FFmpeg CLI
   state
+
+### External Libraries
+
+The CMake path reuses the existing external-library argument parsing and
+component scripts. For example, `libopus` can be enabled with:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+```
+
+The static stage builds enabled external libraries into
+`build/external/<abi>/`, configures FFmpeg with the component-provided flags,
+and the CMake stage links the resulting external `.a` archives into
+`libffmpeg.so`.
+
+The initial `--enable-libopus` validation confirmed:
+
+- `CONFIG_LIBOPUS`, `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER`
+  are enabled in the FFmpeg static build.
+- `output/android/arm64-v8a/` contains only `libffmpeg.so` and
+  `libffmpeg_jni.so`.
+- Dynamic dependency inspection does not show `TEXTREL`, split `libav*.so`, or
+  `libopus.so` dependencies.
+
+Complex external-library combinations still need matrix validation, especially
+where archive order, transitive libraries, or GPL licensing are involved.
 
 ## Android Library And Java Sample
 
@@ -354,6 +386,7 @@ The active implementation plan is:
 5. Add a Java-only Android sample app.
 6. Package the Java wrapper and selected ABI libraries as an AAR.
 7. Expand validation to the remaining supported ABIs.
+8. Expand external-library validation beyond the initial `libopus` path.
 
 ## License
 

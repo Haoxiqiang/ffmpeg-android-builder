@@ -13,12 +13,6 @@ ${SCRIPTS_DIR}/check-host-machine.sh || exit 1
 source ${SCRIPTS_DIR}/export-host-variables.sh
 source ${SCRIPTS_DIR}/parse-arguments.sh "${ORIGINAL_ARGUMENTS[@]}"
 
-if [[ -n "${FFMPEG_EXTERNAL_LIBRARIES}" ]]; then
-  echo "The CMake FFmpeg entry currently supports vanilla FFmpeg only."
-  echo "External libraries will be wired after the single libffmpeg.so path is stable."
-  exit 1
-fi
-
 "${BASE_DIR}/ffmpeg-android-maker-static.sh" "${ORIGINAL_ARGUMENTS[@]}" || exit 1
 
 FFMPEG_MAIN_SOURCE=$(find "${SOURCES_DIR}/ffmpeg" -maxdepth 4 -type f -path '*/fftools/ffmpeg.c' | head -n 1)
@@ -48,6 +42,7 @@ do
     -DFFMPEG_STATIC_ROOT="${STATIC_ROOT}" \
     -DFFMPEG_SOURCE_DIR="${FFMPEG_SOURCE_DIR}" \
     -DFFMPEG_BUILD_DIR="${FFMPEG_BUILD_DIR}" \
+    -DFFMPEG_EXTERNAL_ROOT="${BUILD_DIR}/external/${ABI}" \
     -DFFMPEG_OUTPUT_DIR="${CMAKE_OUTPUT_DIR}" || exit 1
 
   "${CMAKE_EXECUTABLE}" --build "${CMAKE_BUILD_DIR}" || exit 1

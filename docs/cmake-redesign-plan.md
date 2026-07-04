@@ -217,8 +217,9 @@ Implementation notes:
 - Static FFmpeg is installed under `build/ffmpeg-static/<abi>/`.
 - Android-facing copies are placed under `output/static/lib/<abi>/` and
   `output/static/include/<abi>/`.
-- The static entry currently supports vanilla FFmpeg only. External libraries
-  will be wired after the `libffmpeg.so` aggregation path is stable.
+- The static entry supports enabled external libraries by building them first
+  into `build/external/<abi>/`, then applying their FFmpeg configure/link
+  flags before the static FFmpeg build.
 - The static path uses an out-of-tree FFmpeg build. If the source tree was
   previously configured in-tree by the legacy shared build, the static script
   runs `make distclean` in the generated source cache first.
@@ -493,7 +494,7 @@ Acceptance:
 
 Remaining work:
 
-- wire external-library flags into the static/CMake path
+- validate broader external-library combinations in the static/CMake path
 
 ### Phase 6: Release Packaging and SDK Surface
 
@@ -571,20 +572,51 @@ Remaining packaging work:
 
 ### Phase 7: External Libraries in CMake Path
 
-Status: planned.
+Status: complete for the initial `libopus` validation path.
 
 The legacy Bash path supports multiple external libraries. The static/CMake
-aggregation path currently supports the vanilla FFmpeg path first.
+aggregation path now reuses the existing argument parser and component scripts
+for enabled external libraries.
 
-Planned work:
+Implemented work:
 
-- Reuse existing external library build/install outputs where possible.
-- Wire `FFMPEG_EXTERNAL_LIBRARIES`, `FFMPEG_EXTRA_LD_FLAGS`, and
-  `EXTRA_BUILD_CONFIGURATION_FLAGS` into the static FFmpeg configure step.
-- Ensure external static archives are linked into `libffmpeg.so` with correct
-  order and license flags.
-- Validate at least one LGPL dependency first, then GPL-enabled builds
-  separately.
+- The static entry builds `${EXTERNAL_LIBRARIES[@]}` before FFmpeg for each
+  selected ABI.
+- External component installs are written under `build/external/<abi>/`.
+- Component-provided `FFMPEG_EXTRA_LD_FLAGS` and
+  `EXTRA_BUILD_CONFIGURATION_FLAGS` are applied before the static FFmpeg
+  configure step.
+- The CMake shared wrapper receives `FFMPEG_EXTERNAL_ROOT` and folds external
+  static archives from `build/external/<abi>/lib/*.a` into `libffmpeg.so`.
+
+Verified command:
+
+```bash
+ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
+ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+```
+
+Verified result:
+
+- `build/external/arm64-v8a/lib/libopus.a` exists.
+- FFmpeg config enables `CONFIG_LIBOPUS`,
+  `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER`.
+- `output/android/arm64-v8a/` contains:
+  - `libffmpeg.so`
+  - `libffmpeg_jni.so`
+- Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
+  libraries, or `libopus.so`.
+- `libffmpeg_jni.so` still exports the expected Java and CLI entry symbols.
+
+Remaining external-library work:
+
+- Validate multi-ABI external-library builds, not only single-ABI `arm64-v8a`.
+- Validate more LGPL libraries with transitive archives.
+- Validate GPL-enabled builds separately and document the resulting licensing
+  obligations.
+- Replace the current sorted archive glob with explicit ordering if a library
+  combination exposes link-order sensitivity.
 
 ## Open Questions
 
