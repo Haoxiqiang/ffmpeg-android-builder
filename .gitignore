@@ -1,0 +1,40 @@
+# Generated FFmpeg source and build artifacts
+/sources/
+/build/
+/output/
+/stats/
+
+# Android and Gradle generated files
+/.gradle/
+**/.gradle/
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+**/local.properties
+
+# Native build byproducts
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+Makefile
+*.ninja
+.ninja_*
+
+# IDE files
+/.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs and temporary files
+*.log
+*.tmp
+*.swp
+*.swo
+*~
