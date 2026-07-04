@@ -1,0 +1,20 @@
+plugins {
+    id "com.android.library"
+}
+
+android {
+    namespace "com.haoxiqiang.ffmpeg"
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 21
+        consumerProguardFiles "consumer-rules.pro"
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += ["../../java"]
+            jniLibs.srcDirs = ["../../output/android"]
+        }
+    }
+}

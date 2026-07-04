@@ -95,17 +95,19 @@ libraries before lower-level libraries.
 
 ### JNI API Scope
 
-Start with a small, stable Java API:
+Start with a small, stable Java API and keep the synchronous path explicit:
 
 ```java
 public final class FFmpeg {
   public static native String version();
   public static native int execute(String[] args);
+  public static Result executeWithOutput(String[] args);
 }
 ```
 
-Do not start with a fully asynchronous API. Once the basic command path is
-stable, extend it with:
+The first implemented path is synchronous. App code should call it from a
+background thread when running commands that may take noticeable time. Once the
+basic command path is stable, extend it with:
 
 - background execution
 - cancellation
@@ -121,11 +123,9 @@ depending on app-private executable paths.
 
 Important follow-up work:
 
-- identify FFmpeg 8.1.2 `fftools/ffmpeg.c` entry points
-- rename or wrap `main`
-- reset global state between invocations
-- map `argv` from Java strings
-- route FFmpeg logs to Android logcat and later to Java callbacks
+- strengthen reset behavior for FFmpeg CLI global state between invocations
+- route structured logs to Java callbacks
+- route progress to Java callbacks
 - define cancellation semantics
 
 ### Android Sample
@@ -136,8 +136,10 @@ The sample should be a normal Android Gradle project:
 - no Kotlin plugin
 - `MainActivity.java`
 - native libraries loaded with `System.loadLibrary`
-- simple UI for command input and log display
+- UI for command input, presets, status, and scrollable log display
 - sample command using app-accessible files
+- instrumentation regression entry that can run on an emulator/device without
+  AndroidX or JUnit dependencies
 
 Initial native load order:
 
@@ -275,7 +277,7 @@ Acceptance:
 
 ### Phase 3: JNI Library
 
-Status: complete for the initial synchronous CLI path.
+Status: complete for the initial synchronous CLI and output-capture path.
 
 Implemented files:
 
@@ -293,8 +295,9 @@ output/android/arm64-v8a/libffmpeg_jni.so
 - Add `libffmpeg_jni.so` CMake target.
 - Implement `FFmpeg.version()`.
 - Implement synchronous `FFmpeg.execute(String[] args)`.
+- Implement synchronous `FFmpeg.executeWithOutput(String[] args)`.
 - Link `ffmpeg_jni` against `ffmpeg`.
-- Route basic native logs to logcat.
+- Capture FFmpeg CLI stdout/stderr for Java display.
 
 Implementation notes:
 
@@ -304,25 +307,34 @@ Implementation notes:
 - `FFmpeg.execute(String[] args)` maps Java arguments into native `argv`,
   prepends the `ffmpeg` program name internally, and calls a renamed FFmpeg
   `fftools/ffmpeg.c` entry point.
+- `FFmpeg.executeWithOutput(String[] args)` returns a structured Java result
+  with `exitCode` and captured CLI output.
 - The CMake target compiles the required `fftools` sources and generated graph
   resources into `libffmpeg_jni.so`.
 - `FFmpeg.execute(new String[] {"-version"})` returns `0`.
+- The output-capture path redirects native stdout/stderr through a pipe during
+  command execution. This is necessary because commands such as `-version`,
+  `-formats`, `-codecs`, and `-filters` do not rely exclusively on `av_log`.
 
 Acceptance:
 
 - `output/android/arm64-v8a/libffmpeg_jni.so` exists.
 - Java can call `FFmpeg.version()`.
 - A simple FFmpeg command returns a meaningful exit code.
+- Java can display captured FFmpeg CLI output for `-version` and `-formats`.
 
 Remaining CLI work:
 
 - reset global CLI state between invocations
 - route FFmpeg logs and progress to Java callbacks
 - define cancellation behavior
+- protect output capture if multiple app threads attempt to execute commands
+  concurrently
 
 ### Phase 4: Java Sample App
 
-Status: complete for the initial Java-only version sample.
+Status: complete for the Java-only command/debug sample with device regression
+coverage.
 
 Implemented project:
 
@@ -334,7 +346,8 @@ sample-java/
 - Add Java wrapper class for JNI methods.
 - Add `MainActivity.java`.
 - Package native libraries for `arm64-v8a`.
-- Demonstrate one command against sample/app-local media paths.
+- Demonstrate FFmpeg CLI information commands.
+- Add instrumentation tests for core JNI and output-capture behavior.
 
 Implementation notes:
 
@@ -345,34 +358,67 @@ Implementation notes:
   cd sample-java
   JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
   /Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
-    --offline :app:assembleDebug
+    --offline :app:assembleDebug :app:assembleDebugAndroidTest
   ```
 
 - No Kotlin plugin or Kotlin source is used.
 - `sample-java/app` references shared Java sources from the repository root
   `java/` directory.
 - `sample-java/app` packages native libraries from `output/android/`.
-- The first sample screen can call `FFmpeg.version()` and
-  `FFmpeg.execute(new String[] {"-version"})`.
+- The sample screen can call `FFmpeg.version()` and execute arbitrary FFmpeg
+  argument strings through `FFmpeg.executeWithOutput(...)`.
+- The output panel is vertically and horizontally scrollable so long FFmpeg
+  output can be inspected on device.
+- Preset commands currently include:
+  - `-version`
+  - `-hide_banner -formats`
+  - `-hide_banner -codecs`
+  - `-hide_banner -filters`
 - The verified debug APK contains `lib/arm64-v8a/libffmpeg.so` and
   `lib/arm64-v8a/libffmpeg_jni.so`.
+- The sample includes `FFmpegRegressionInstrumentation`, a dependency-free
+  instrumentation runner that verifies:
+  - `FFmpeg.version()`
+  - `ffmpeg -version`
+  - `ffmpeg -hide_banner -formats`
+
+Verified device regression command:
+
+```bash
+adb shell am instrument -w \
+  com.haoxiqiang.ffmpegsample.test/com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation
+```
+
+Verified emulator result:
+
+```text
+INSTRUMENTATION_RESULT: command_formats=PASS
+INSTRUMENTATION_RESULT: command_version=PASS
+INSTRUMENTATION_RESULT: failures=0
+INSTRUMENTATION_RESULT: summary=PASS
+INSTRUMENTATION_RESULT: version_api=PASS 8.1.2
+INSTRUMENTATION_CODE: 0
+```
 
 Acceptance:
 
 - Sample builds with Gradle.
+- Instrumentation APK builds with Gradle.
 - No Kotlin source or Kotlin Gradle plugin is used.
 - App loads `libffmpeg.so` and `libffmpeg_jni.so`.
-- App can display FFmpeg version and command result.
+- App can display FFmpeg version, command result, and captured command output.
+- Device regression runner passes on `emulator-5554`.
 
 Remaining sample work:
 
-- add real media-file commands after full CLI execution is wired
-- improve log rendering once native log callbacks exist
+- add real media-file commands using app-local input/output paths
+- add sample assets or generated app-local media for transcode/extract tests
+- add callback-driven progress rendering once native progress callbacks exist
 
-### Phase 5: Unified Entry, Multi-ABI, and Packaging
+### Phase 5: Unified Entry and Multi-ABI Validation
 
-Status: in progress. The unified entry is complete and verified for the
-initial `arm64-v8a` path; full multi-ABI validation and packaging remain.
+Status: in progress. The unified entry is complete and verified for
+`arm64-v8a` and `x86_64`; remaining ABI validation is `armeabi-v7a` and `x86`.
 
 Implemented foundation:
 
@@ -384,7 +430,6 @@ ffmpeg-android-maker-cmake.sh
   - `armeabi-v7a`
   - `x86_64`
   - `x86`
-- Add AAR packaging if desired.
 - Keep CLI flags for selecting ABIs.
 - Keep current external-library enable flags compatible where practical.
 
@@ -396,15 +441,16 @@ Implementation notes:
 - It checks dynamic dependencies for `TEXTREL`.
 - It fails if the CMake output depends on split FFmpeg shared libraries such as
   `libavcodec.so` or `libavformat.so`.
-- The argument forwarding path was verified with `-abis=arm64-v8a`, so the
-  static prebuild and CMake wrapper build now operate on the same selected ABI.
+- The argument forwarding path was verified with single-ABI and multi-ABI
+  selections, so the static prebuild and CMake wrapper build now operate on
+  the same selected ABI list.
 
 Verified command:
 
 ```bash
 ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
 ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64
 ```
 
 Verified output:
@@ -412,6 +458,8 @@ Verified output:
 ```text
 output/android/arm64-v8a/libffmpeg.so
 output/android/arm64-v8a/libffmpeg_jni.so
+output/android/x86_64/libffmpeg.so
+output/android/x86_64/libffmpeg_jni.so
 ```
 
 Dynamic dependency inspection did not find `TEXTREL` and did not find split
@@ -420,14 +468,103 @@ FFmpeg shared-library dependencies.
 Acceptance:
 
 - Per-ABI `libffmpeg.so` and `libffmpeg_jni.so` exist.
-- Optional AAR contains all selected ABIs.
 - CI or local matrix can build each ABI independently.
 
 Remaining work:
 
-- validate `armeabi-v7a`, `x86_64`, and `x86`
-- decide whether to add AAR packaging in this milestone
+- validate `armeabi-v7a` and `x86`
 - wire external-library flags into the static/CMake path
+
+### Phase 6: Release Packaging and SDK Surface
+
+Status: complete for the initial local Android library/AAR packaging path.
+
+Implemented module:
+
+```text
+sample-java/ffmpeg/
+```
+
+The current packaging path creates a local Android library module that can be
+consumed by the sample app and assembled into a release AAR.
+
+Implemented work:
+
+- Added AAR packaging for:
+  - Java wrapper classes
+  - `jni/<abi>/libffmpeg.so`
+  - `jni/<abi>/libffmpeg_jni.so`
+- The sample app now depends on `project(":ffmpeg")` instead of directly
+  attaching root Java sources and native libraries.
+- The library module references Java sources from `../../java`.
+- The library module packages native libraries from `../../output/android`.
+- Consumer ProGuard rules keep `com.haoxiqiang.ffmpeg.FFmpeg` and
+  `FFmpeg.Result`.
+
+Verified build command:
+
+```bash
+cd sample-java
+JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
+/Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
+  --offline :app:assembleDebug :app:assembleDebugAndroidTest :ffmpeg:assembleRelease
+```
+
+Verified release AAR:
+
+```text
+sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar
+```
+
+Verified AAR contents:
+
+```text
+classes.jar
+jni/arm64-v8a/libffmpeg.so
+jni/arm64-v8a/libffmpeg_jni.so
+jni/x86_64/libffmpeg.so
+jni/x86_64/libffmpeg_jni.so
+proguard.txt
+```
+
+Verified device regression after consuming the library module:
+
+```text
+INSTRUMENTATION_RESULT: command_formats=PASS
+INSTRUMENTATION_RESULT: command_version=PASS
+INSTRUMENTATION_RESULT: failures=0
+INSTRUMENTATION_RESULT: summary=PASS
+INSTRUMENTATION_RESULT: version_api=PASS 8.1.2
+INSTRUMENTATION_CODE: 0
+```
+
+The latest regression was run on an `arm64-v8a` emulator after assembling an
+APK and release AAR that both contained `arm64-v8a` and `x86_64` native
+libraries.
+
+Remaining packaging work:
+
+- Decide final Maven coordinates and versioning.
+- Decide whether release artifacts should additionally support ABI-split AARs.
+- Add license metadata into the package.
+- Add a published artifact verification task or script.
+
+### Phase 7: External Libraries in CMake Path
+
+Status: planned.
+
+The legacy Bash path supports multiple external libraries. The static/CMake
+aggregation path currently supports the vanilla FFmpeg path first.
+
+Planned work:
+
+- Reuse existing external library build/install outputs where possible.
+- Wire `FFMPEG_EXTERNAL_LIBRARIES`, `FFMPEG_EXTRA_LD_FLAGS`, and
+  `EXTRA_BUILD_CONFIGURATION_FLAGS` into the static FFmpeg configure step.
+- Ensure external static archives are linked into `libffmpeg.so` with correct
+  order and license flags.
+- Validate at least one LGPL dependency first, then GPL-enabled builds
+  separately.
 
 ## Open Questions
 
@@ -436,5 +573,3 @@ Remaining work:
 - Which CLI commands must be supported first in the sample?
 - Is GPL support required in the first release path, or should the first
   deliverable stay LGPL-only?
-- Should AAR packaging be part of the first implementation milestone or a later
-  packaging milestone?

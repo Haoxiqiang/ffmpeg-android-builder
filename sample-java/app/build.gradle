@@ -14,11 +14,8 @@ android {
         versionName "1.0"
         testInstrumentationRunner "com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation"
     }
+}
 
-    sourceSets {
-        main {
-            java.srcDirs += ["../../java"]
-            jniLibs.srcDirs = ["../../output/android"]
-        }
-    }
+dependencies {
+    implementation project(":ffmpeg")
 }

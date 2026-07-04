@@ -1,0 +1,2 @@
+-keep class com.haoxiqiang.ffmpeg.FFmpeg { *; }
+-keep class com.haoxiqiang.ffmpeg.FFmpeg$Result { *; }

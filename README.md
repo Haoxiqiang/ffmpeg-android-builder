@@ -41,7 +41,8 @@ Implemented:
   - links FFmpeg static archives into `libffmpeg.so`
   - builds `libffmpeg_jni.so`
   - supports outputting to `output/android/<abi>/`
-  - verified for `arm64-v8a` without split FFmpeg shared-library dependencies
+  - verified for `arm64-v8a` and `x86_64` without split FFmpeg shared-library
+    dependencies
 - Java wrapper:
   - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
   - loads `ffmpeg` and `ffmpeg_jni`
@@ -51,20 +52,24 @@ Implemented:
   - `sample-java/`
   - Android app module written in Java
   - no Kotlin plugin
+  - consumes the local `:ffmpeg` Android library module
+- Android library/AAR module:
+  - `sample-java/ffmpeg/`
+  - packages Java wrapper classes
   - packages native libraries from `output/android/<abi>/`
+  - verified release AAR for `arm64-v8a` and `x86_64`
 - unified CMake build entry:
   - `ffmpeg-android-maker-cmake.sh`
   - runs the static FFmpeg build
   - runs the CMake shared/JNI build
   - validates dynamic dependencies and text relocations
-  - verified for `arm64-v8a`
+  - verified for `arm64-v8a` and `x86_64`
 
 Not yet implemented:
 
 - async execution, cancellation, log callback, progress callback
-- AAR packaging
 - external-library support in the new static/CMake path
-- multi-ABI validation beyond the initial `arm64-v8a` path
+- remaining ABI validation for `armeabi-v7a` and `x86`
 
 ## Repository Layout
 
@@ -181,12 +186,13 @@ later optimization task.
 
 ## CMake `libffmpeg.so`
 
-Recommended end-to-end command:
+Recommended end-to-end command for the currently verified Android package
+shape:
 
 ```bash
 ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
 ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64
 ```
 
 This produces:
@@ -194,15 +200,19 @@ This produces:
 ```text
 output/android/arm64-v8a/libffmpeg.so
 output/android/arm64-v8a/libffmpeg_jni.so
+output/android/x86_64/libffmpeg.so
+output/android/x86_64/libffmpeg_jni.so
 ```
 
 It also checks that the CMake output does not contain `TEXTREL` and does not
-depend on split FFmpeg shared libraries. The current verified `arm64-v8a`
-output contains only:
+depend on split FFmpeg shared libraries. The current verified Android output
+contains only:
 
 ```text
 output/android/arm64-v8a/libffmpeg.so
 output/android/arm64-v8a/libffmpeg_jni.so
+output/android/x86_64/libffmpeg.so
+output/android/x86_64/libffmpeg_jni.so
 ```
 
 Lower-level CMake command for debugging:
@@ -257,21 +267,39 @@ Remaining JNI work:
 - stronger guarantees around repeated command execution and global FFmpeg CLI
   state
 
-## Java Sample App
+## Android Library And Java Sample
 
-Build the Java-only sample after generating `output/android/arm64-v8a`:
+Build the Java-only sample, instrumentation APK, and release AAR after
+generating `output/android/<abi>`:
 
 ```bash
 cd sample-java
 JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
 /Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
-  --offline :app:assembleDebug :app:assembleDebugAndroidTest
+  --offline :app:assembleDebug :app:assembleDebugAndroidTest :ffmpeg:assembleRelease
+```
+
+The Android library module:
+
+- lives under `sample-java/ffmpeg`
+- references the Java wrapper from `../../java`
+- packages native libraries from `../../output/android`
+- produces `sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar`
+
+The verified release AAR contains:
+
+```text
+classes.jar
+jni/arm64-v8a/libffmpeg.so
+jni/arm64-v8a/libffmpeg_jni.so
+jni/x86_64/libffmpeg.so
+jni/x86_64/libffmpeg_jni.so
+proguard.txt
 ```
 
 The sample app:
 
-- references the Java wrapper from `../java`
-- packages native libraries from `../output/android`
+- depends on `project(":ffmpeg")`
 - calls `FFmpeg.version()`
 - calls `FFmpeg.executeWithOutput(new String[] {"-version"})`
 - provides a scrollable output panel for FFmpeg CLI text
@@ -282,6 +310,8 @@ The verified debug APK contains:
 ```text
 lib/arm64-v8a/libffmpeg.so
 lib/arm64-v8a/libffmpeg_jni.so
+lib/x86_64/libffmpeg.so
+lib/x86_64/libffmpeg_jni.so
 ```
 
 The sample also includes a dependency-free instrumentation runner for device
@@ -296,6 +326,9 @@ adb shell am instrument -w \
 
 The runner verifies `FFmpeg.version()`, `ffmpeg -version`, and
 `ffmpeg -hide_banner -formats`.
+
+The latest local regression ran on an `arm64-v8a` emulator with the APK
+containing both `arm64-v8a` and `x86_64` native libraries.
 
 ## Design Notes
 
@@ -312,8 +345,8 @@ The active implementation plan is:
 3. Link those archives into one `libffmpeg.so` with CMake.
 4. Add `libffmpeg_jni.so`.
 5. Add a Java-only Android sample app.
-6. Add optional AAR packaging.
-7. Expand validation to all supported ABIs.
+6. Package the Java wrapper and selected ABI libraries as an AAR.
+7. Expand validation to the remaining supported ABIs.
 
 ## License
 
