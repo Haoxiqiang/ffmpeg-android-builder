@@ -40,7 +40,7 @@ afterEvaluate {
 
                 pom {
                     name = "FFmpeg Android"
-                    description = "Android Java and JNI wrapper packaged with libffmpeg.so and libffmpeg_jni.so."
+                    description = "Android Java and JNI wrapper packaged with libffmpeg.so."
                     url = "https://github.com/Javernaut/ffmpeg-android-maker"
                     licenses {
                         license {
@@ -93,7 +93,6 @@ tasks.register("verifyReleaseAar") {
 
         abiDirs.sort { left, right -> left.name <=> right.name }.each { abiDir ->
             requiredEntries.add("jni/${abiDir.name}/libffmpeg.so".toString())
-            requiredEntries.add("jni/${abiDir.name}/libffmpeg_jni.so".toString())
         }
 
         def missingEntries = requiredEntries.findAll { !entries.contains(it) }
@@ -199,8 +198,7 @@ tasks.register("verifyAbiSplitAars") {
                     "proguard.txt",
                     "assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt",
                     "assets/ffmpeg/NOTICE.txt",
-                    "jni/${abi}/libffmpeg.so".toString(),
-                    "jni/${abi}/libffmpeg_jni.so".toString()
+                    "jni/${abi}/libffmpeg.so".toString()
             ].each { requiredEntry ->
                 if (!entries.contains(requiredEntry)) {
                     throw new GradleException("${splitAar.name} is missing ${requiredEntry}")

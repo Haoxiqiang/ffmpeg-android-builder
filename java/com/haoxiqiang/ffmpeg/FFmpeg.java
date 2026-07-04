@@ -6,7 +6,17 @@ public final class FFmpeg {
 
     static {
         System.loadLibrary("ffmpeg");
-        System.loadLibrary("ffmpeg_jni");
+        try {
+            System.loadLibrary("ffmpeg_jni");
+        } catch (UnsatisfiedLinkError error) {
+            // Cloak profiles merge the JNI bridge into libffmpeg.so.
+            String message = error.getMessage();
+            String lowerMessage = message == null ? "" : message.toLowerCase();
+            if (!lowerMessage.contains("ffmpeg_jni") ||
+                    (!lowerMessage.contains("not found") && !lowerMessage.contains("couldn't find"))) {
+                throw error;
+            }
+        }
     }
 
     private FFmpeg() {

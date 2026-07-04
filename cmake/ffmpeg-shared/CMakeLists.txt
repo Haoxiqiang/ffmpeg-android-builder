@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.22)
 
 project(ffmpeg_shared_wrapper C)
 
+option(FFMPEG_MERGE_JNI "Build the Android JNI bridge into libffmpeg.so" OFF)
+
 if(NOT DEFINED FFMPEG_STATIC_ROOT)
   message(FATAL_ERROR "FFMPEG_STATIC_ROOT must point to a static FFmpeg install root")
 endif()
@@ -169,37 +171,53 @@ set(FFMPEG_CLI_SOURCES
   "${FFMPEG_BUILD_DIR}/fftools/resources/graph.html.c"
 )
 
-add_library(ffmpeg_jni SHARED
-  ffmpeg_jni.c
-  ${FFMPEG_CLI_SOURCES}
-)
-
-if(DEFINED FFMPEG_OUTPUT_DIR)
-  set_target_properties(ffmpeg_jni PROPERTIES
-    LIBRARY_OUTPUT_DIRECTORY "${FFMPEG_OUTPUT_DIR}"
-  )
-endif()
-
-target_include_directories(ffmpeg_jni PRIVATE
-  "${FFMPEG_BUILD_DIR}"
-  "${FFMPEG_BUILD_DIR}/libavutil"
-  "${FFMPEG_BUILD_DIR}/fftools"
-  "${FFMPEG_SOURCE_DIR}"
-  "${FFMPEG_SOURCE_DIR}/compat/stdbit"
-  "${FFMPEG_SOURCE_DIR}/fftools"
-  "${FFMPEG_STATIC_ROOT}/include"
-)
-
 set_source_files_properties("${FFMPEG_ANDROID_CLI_SOURCE}" PROPERTIES
   COMPILE_DEFINITIONS "main=ffmpeg_android_cli_main"
 )
 
-target_link_libraries(ffmpeg_jni PRIVATE
-  ffmpeg
-  android
-  log
-  mediandk
-  z
-  m
-  atomic
-)
+if(ANDROID AND FFMPEG_MERGE_JNI)
+  target_sources(ffmpeg PRIVATE
+    ffmpeg_jni.c
+    ${FFMPEG_CLI_SOURCES}
+  )
+
+  target_include_directories(ffmpeg PRIVATE
+    "${FFMPEG_BUILD_DIR}"
+    "${FFMPEG_BUILD_DIR}/libavutil"
+    "${FFMPEG_BUILD_DIR}/fftools"
+    "${FFMPEG_SOURCE_DIR}"
+    "${FFMPEG_SOURCE_DIR}/compat/stdbit"
+    "${FFMPEG_SOURCE_DIR}/fftools"
+  )
+else()
+  add_library(ffmpeg_jni SHARED
+    ffmpeg_jni.c
+    ${FFMPEG_CLI_SOURCES}
+  )
+
+  if(DEFINED FFMPEG_OUTPUT_DIR)
+    set_target_properties(ffmpeg_jni PROPERTIES
+      LIBRARY_OUTPUT_DIRECTORY "${FFMPEG_OUTPUT_DIR}"
+    )
+  endif()
+
+  target_include_directories(ffmpeg_jni PRIVATE
+    "${FFMPEG_BUILD_DIR}"
+    "${FFMPEG_BUILD_DIR}/libavutil"
+    "${FFMPEG_BUILD_DIR}/fftools"
+    "${FFMPEG_SOURCE_DIR}"
+    "${FFMPEG_SOURCE_DIR}/compat/stdbit"
+    "${FFMPEG_SOURCE_DIR}/fftools"
+    "${FFMPEG_STATIC_ROOT}/include"
+  )
+
+  target_link_libraries(ffmpeg_jni PRIVATE
+    ffmpeg
+    android
+    log
+    mediandk
+    z
+    m
+    atomic
+  )
+endif()

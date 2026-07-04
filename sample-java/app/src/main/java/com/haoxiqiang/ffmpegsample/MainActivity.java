@@ -103,7 +103,7 @@ public final class MainActivity extends Activity {
         root.addView(titleView, matchWrap());
 
         TextView subtitleView = new TextView(this);
-        subtitleView.setText("libffmpeg.so + libffmpeg_jni.so");
+        subtitleView.setText("libffmpeg.so");
         subtitleView.setTextColor(COLOR_MUTED);
         subtitleView.setTextSize(14);
         root.addView(subtitleView, withTopMargin(matchWrap(), 4));

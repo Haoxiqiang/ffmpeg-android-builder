@@ -106,16 +106,16 @@ input.
 
 The current replacement output is not an FFmpegKit-compatible drop-in:
 
-- Native packaging is `libffmpeg.so` plus `libffmpeg_jni.so`, not split
+- Native packaging is a single `libffmpeg.so` for Cloak profiles, not split
   `libav*.so` plus `libffmpegkit.so`.
 - Java APIs live under `com.haoxiqiang.ffmpeg.FFmpeg`; Cloak should later add a
   small project-local adapter for its export flow instead of depending on
   `com.arthenica.ffmpegkit`.
 - `--disable-programs` is not enabled in the profile yet. The JNI wrapper
-  compiles selected `fftools` sources into `libffmpeg_jni.so`, and the current
-  build still relies on generated `fftools` resources from the static FFmpeg
-  build directory. We should only add `--disable-programs` after the wrapper no
-  longer depends on those generated files.
+  compiles selected `fftools` sources into the Cloak profile's `libffmpeg.so`,
+  and the current build still relies on generated `fftools` resources from the
+  static FFmpeg build directory. We should only add `--disable-programs` after
+  the wrapper no longer depends on those generated files.
 - `--enable-lto`, `--enable-jni`, and `--enable-v4l2-m2m` are not profile
   defaults. They are not required for Cloak's remux path and can be evaluated
   later if binary size or hardware acceleration needs justify them.
@@ -158,5 +158,5 @@ The current replacement output is not an FFmpegKit-compatible drop-in:
   AARs, or both.
 - Add a focused remux instrumentation sample once a Cloak-compatible test media
   fixture exists.
-- Revisit `--disable-programs` after `libffmpeg_jni.so` no longer needs
-  generated `fftools` resources from the FFmpeg program build.
+- Revisit `--disable-programs` after the JNI bridge no longer needs generated
+  `fftools` resources from the FFmpeg program build.
