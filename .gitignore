@@ -28,6 +28,7 @@ Makefile
 *.ipr
 *.iws
 .vscode/
+/.codegraph/
 
 # OS files
 .DS_Store

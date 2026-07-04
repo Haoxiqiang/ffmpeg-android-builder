@@ -44,7 +44,7 @@ Implemented:
   - supports outputting to `output/android/<abi>/`
   - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` without
     split FFmpeg shared-library dependencies
-  - verified for `arm64-v8a` with `--enable-libopus`
+  - verified for `arm64-v8a` and `x86_64` with `--enable-libopus`
 - Java wrapper:
   - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
   - loads `ffmpeg` and `ffmpeg_jni`
@@ -286,7 +286,7 @@ component scripts. For example, `libopus` can be enabled with:
 ```bash
 ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
 ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64 --enable-libopus
 ```
 
 The static stage builds enabled external libraries into
@@ -294,11 +294,12 @@ The static stage builds enabled external libraries into
 and the CMake stage links the resulting external `.a` archives into
 `libffmpeg.so`.
 
-The initial `--enable-libopus` validation confirmed:
+The initial `--enable-libopus` validation confirmed for `arm64-v8a` and
+`x86_64`:
 
 - `CONFIG_LIBOPUS`, `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER`
   are enabled in the FFmpeg static build.
-- `output/android/arm64-v8a/` contains only `libffmpeg.so` and
+- each ABI output directory contains only `libffmpeg.so` and
   `libffmpeg_jni.so`.
 - Dynamic dependency inspection does not show `TEXTREL`, split `libav*.so`, or
   `libopus.so` dependencies.

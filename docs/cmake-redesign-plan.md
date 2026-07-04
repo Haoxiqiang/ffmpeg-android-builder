@@ -572,7 +572,7 @@ Remaining packaging work:
 
 ### Phase 7: External Libraries in CMake Path
 
-Status: complete for the initial `libopus` validation path.
+Status: complete for the initial multi-ABI `libopus` validation path.
 
 The legacy Bash path supports multiple external libraries. The static/CMake
 aggregation path now reuses the existing argument parser and component scripts
@@ -594,24 +594,23 @@ Verified command:
 ```bash
 ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
 ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64 --enable-libopus
 ```
 
 Verified result:
 
 - `build/external/arm64-v8a/lib/libopus.a` exists.
+- `build/external/x86_64/lib/libopus.a` exists.
 - FFmpeg config enables `CONFIG_LIBOPUS`,
-  `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER`.
-- `output/android/arm64-v8a/` contains:
-  - `libffmpeg.so`
-  - `libffmpeg_jni.so`
+  `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER` for both ABIs.
+- `output/android/arm64-v8a/` and `output/android/x86_64/` both contain
+  `libffmpeg.so` and `libffmpeg_jni.so`.
 - Dynamic dependency inspection does not find `TEXTREL`, split FFmpeg shared
   libraries, or `libopus.so`.
 - `libffmpeg_jni.so` still exports the expected Java and CLI entry symbols.
 
 Remaining external-library work:
 
-- Validate multi-ABI external-library builds, not only single-ABI `arm64-v8a`.
 - Validate more LGPL libraries with transitive archives.
 - Validate GPL-enabled builds separately and document the resulting licensing
   obligations.
