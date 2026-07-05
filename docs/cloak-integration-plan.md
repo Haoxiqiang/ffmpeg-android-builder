@@ -9,6 +9,12 @@ Source report:
 /Users/haoxiqiang/workspace/cloak/docs/engineering/ffmpeg-report.md
 ```
 
+Agent-oriented handoff:
+
+```text
+docs/cloak-agent-handoff.md
+```
+
 ## Current Cloak Requirement
 
 Cloak currently uses `ffmpeg-kit-v6.0.LTS.aar` for one production path:

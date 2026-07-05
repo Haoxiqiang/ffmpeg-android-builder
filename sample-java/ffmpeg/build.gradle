@@ -6,6 +6,131 @@ plugins {
 group = "com.haoxiqiang.ffmpeg"
 version = "0.1.0-local"
 
+File repositoryRoot = file("../..")
+File nativeOutputRoot = new File(repositoryRoot, "output/android")
+File sampleProjectRoot = rootProject.projectDir
+File localPropertiesFile = new File(sampleProjectRoot, "local.properties")
+
+def ffmpegProfile = providers.gradleProperty("ffmpegProfile").orElse("cloak-remux")
+def ffmpegAbis = providers.gradleProperty("ffmpegAbis").orNull
+def ffmpegAndroidApi = providers.gradleProperty("ffmpegAndroidApi").orNull
+def ffmpegSdkHome = providers.gradleProperty("ffmpegSdkHome").orNull
+def ffmpegNdkHome = providers.gradleProperty("ffmpegNdkHome").orNull
+
+def resolvedAbis = {
+    if (ffmpegAbis != null && !ffmpegAbis.trim().isEmpty()) {
+        return ffmpegAbis.split(",").collect { it.trim() }.findAll { !it.isEmpty() }
+    }
+    if (ffmpegProfile.get() == "cloak-remux" || ffmpegProfile.get() == "cloak-remux-min") {
+        return ["armeabi-v7a", "arm64-v8a"]
+    }
+    return ["x86", "x86_64", "armeabi-v7a", "arm64-v8a"]
+}
+
+def loadLocalProperties = {
+    Properties properties = new Properties()
+    if (localPropertiesFile.isFile()) {
+        localPropertiesFile.withInputStream { inputStream ->
+            properties.load(inputStream)
+        }
+    }
+    return properties
+}
+
+def resolveSdkHome = {
+    if (ffmpegSdkHome != null && !ffmpegSdkHome.trim().isEmpty()) {
+        return ffmpegSdkHome.trim()
+    }
+
+    String fromEnvironment = System.getenv("ANDROID_SDK_HOME")
+    if (fromEnvironment) {
+        return fromEnvironment
+    }
+
+    String fromSdkRoot = System.getenv("ANDROID_SDK_ROOT")
+    if (fromSdkRoot) {
+        return fromSdkRoot
+    }
+
+    String fromAndroidHome = System.getenv("ANDROID_HOME")
+    if (fromAndroidHome) {
+        return fromAndroidHome
+    }
+
+    String fromLocalProperties = loadLocalProperties().getProperty("sdk.dir")
+    return fromLocalProperties ?: null
+}
+
+def parseVersionTokens = { String value ->
+    value.tokenize(".-_").collect { token ->
+        token.isInteger() ? Integer.parseInt(token) : token
+    }
+}
+
+def compareVersionNames = { String left, String right ->
+    List leftTokens = parseVersionTokens(left)
+    List rightTokens = parseVersionTokens(right)
+    int count = Math.max(leftTokens.size(), rightTokens.size())
+
+    for (int index = 0; index < count; index++) {
+        Object leftToken = index < leftTokens.size() ? leftTokens[index] : 0
+        Object rightToken = index < rightTokens.size() ? rightTokens[index] : 0
+
+        if (leftToken instanceof Integer && rightToken instanceof Integer) {
+            int comparison = leftToken <=> rightToken
+            if (comparison != 0) {
+                return comparison
+            }
+            continue
+        }
+
+        int comparison = leftToken.toString() <=> rightToken.toString()
+        if (comparison != 0) {
+            return comparison
+        }
+    }
+
+    return 0
+}
+
+def resolveNdkHome = {
+    if (ffmpegNdkHome != null && !ffmpegNdkHome.trim().isEmpty()) {
+        return ffmpegNdkHome.trim()
+    }
+
+    String fromEnvironment = System.getenv("ANDROID_NDK_HOME")
+    if (fromEnvironment) {
+        return fromEnvironment
+    }
+
+    String fromNdkRoot = System.getenv("ANDROID_NDK_ROOT")
+    if (fromNdkRoot) {
+        return fromNdkRoot
+    }
+
+    String fromLocalProperties = loadLocalProperties().getProperty("ndk.dir")
+    if (fromLocalProperties) {
+        return fromLocalProperties
+    }
+
+    String sdkHome = resolveSdkHome()
+    if (!sdkHome) {
+        return null
+    }
+
+    File ndkRoot = new File(sdkHome, "ndk")
+    File[] ndkDirectories = ndkRoot.isDirectory()
+            ? ndkRoot.listFiles({ File file -> file.isDirectory() } as FileFilter)
+            : new File[0]
+
+    if (ndkDirectories.length == 0) {
+        return null
+    }
+
+    ndkDirectories.sort { left, right -> compareVersionNames(left.name, right.name) }
+    return ndkDirectories[-1].absolutePath
+}
+
 android {
     namespace "com.haoxiqiang.ffmpeg"
     compileSdk 36
@@ -27,6 +152,57 @@ android {
             withSourcesJar()
         }
     }
+}
+
+tasks.register("prepareFfmpegNative", Exec) {
+    group = "build"
+    description = "Builds FFmpeg native outputs consumed by the Android library module."
+
+    File buildScript = new File(repositoryRoot, "ffmpeg-android-maker-cmake.sh")
+    workingDir repositoryRoot
+    executable buildScript.absolutePath
+
+    List<String> commandArgs = ["--profile=${ffmpegProfile.get()}"]
+    if (ffmpegAbis != null && !ffmpegAbis.trim().isEmpty()) {
+        commandArgs += "-abis=${ffmpegAbis.trim()}"
+    }
+    if (ffmpegAndroidApi != null && !ffmpegAndroidApi.trim().isEmpty()) {
+        commandArgs += "-android=${ffmpegAndroidApi.trim()}"
+    }
+    args commandArgs
+
+    String androidSdkHome = resolveSdkHome()
+    String androidNdkHome = resolveNdkHome()
+
+    environment "ANDROID_SDK_HOME", androidSdkHome
+    environment "ANDROID_NDK_HOME", androidNdkHome
+
+    doFirst {
+        if (!androidSdkHome) {
+            throw new GradleException("Unable to resolve ANDROID_SDK_HOME. Set -PffmpegSdkHome, ANDROID_SDK_HOME/ANDROID_SDK_ROOT/ANDROID_HOME, or define sdk.dir in sample-java/local.properties.")
+        }
+        if (!androidNdkHome) {
+            throw new GradleException("Unable to resolve ANDROID_NDK_HOME. Set -PffmpegNdkHome, ANDROID_NDK_HOME/ANDROID_NDK_ROOT, define ndk.dir in sample-java/local.properties, or install an NDK under <sdk>/ndk.")
+        }
+    }
+
+    inputs.property("ffmpegProfile", ffmpegProfile)
+    inputs.property("ffmpegAbis", ffmpegAbis ?: "")
+    inputs.property("ffmpegAndroidApi", ffmpegAndroidApi ?: "")
+    inputs.property("ffmpegSdkHome", ffmpegSdkHome ?: "")
+    inputs.property("ffmpegNdkHome", ffmpegNdkHome ?: "")
+    inputs.file(new File(repositoryRoot, "ffmpeg-android-maker-cmake.sh"))
+    inputs.file(new File(repositoryRoot, "ffmpeg-android-maker-static.sh"))
+    inputs.dir(new File(repositoryRoot, "cmake/ffmpeg-shared"))
+    inputs.dir(new File(repositoryRoot, "scripts"))
+
+    resolvedAbis().each { abi ->
+        outputs.file(new File(nativeOutputRoot, "${abi}/libffmpeg.so"))
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("prepareFfmpegNative")
 }
 
 afterEvaluate {
@@ -83,7 +259,7 @@ tasks.register("verifyReleaseAar") {
                 "assets/ffmpeg/NOTICE.txt"
         ]
 
-        File nativeRoot = file("../../output/android")
+        File nativeRoot = nativeOutputRoot
         File[] abiDirs = nativeRoot.isDirectory()
                 ? nativeRoot.listFiles({ File file -> file.isDirectory() } as FileFilter)
                 : new File[0]
@@ -121,7 +297,7 @@ tasks.register("packageAbiSplitAars") {
             throw new GradleException("Missing release AAR: ${sourceAar}")
         }
 
-        File nativeRoot = file("../../output/android")
+        File nativeRoot = nativeOutputRoot
         File[] abiDirs = nativeRoot.isDirectory()
                 ? nativeRoot.listFiles({ File file -> file.isDirectory() } as FileFilter)
                 : new File[0]
@@ -174,7 +350,7 @@ tasks.register("verifyAbiSplitAars") {
     dependsOn "packageAbiSplitAars"
 
     doLast {
-        File nativeRoot = file("../../output/android")
+        File nativeRoot = nativeOutputRoot
         File[] abiDirs = nativeRoot.isDirectory()
                 ? nativeRoot.listFiles({ File file -> file.isDirectory() } as FileFilter)
                 : new File[0]
