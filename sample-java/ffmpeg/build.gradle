@@ -98,16 +98,6 @@ def resolveNdkHome = {
         return ffmpegNdkHome.trim()
     }
 
-    String fromEnvironment = System.getenv("ANDROID_NDK_HOME")
-    if (fromEnvironment) {
-        return fromEnvironment
-    }
-
-    String fromNdkRoot = System.getenv("ANDROID_NDK_ROOT")
-    if (fromNdkRoot) {
-        return fromNdkRoot
-    }
-
     String fromLocalProperties = loadLocalProperties().getProperty("ndk.dir")
     if (fromLocalProperties) {
         return fromLocalProperties
@@ -128,7 +118,22 @@ def resolveNdkHome = {
     }
 
     ndkDirectories.sort { left, right -> compareVersionNames(left.name, right.name) }
-    return ndkDirectories[-1].absolutePath
+    String fromSdkDirectory = ndkDirectories[-1].absolutePath
+    if (fromSdkDirectory) {
+        return fromSdkDirectory
+    }
+
+    String fromEnvironment = System.getenv("ANDROID_NDK_HOME")
+    if (fromEnvironment) {
+        return fromEnvironment
+    }
+
+    String fromNdkRoot = System.getenv("ANDROID_NDK_ROOT")
+    if (fromNdkRoot) {
+        return fromNdkRoot
+    }
+
+    return null
 }
 
 android {

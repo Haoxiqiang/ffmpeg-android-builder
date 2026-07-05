@@ -83,7 +83,7 @@ Cloak/Quetta can use the focused remux profile documented in
 
 After every CMake external-library build:
 
-- Confirm `output/android/<abi>/libffmpeg.so` and `libffmpeg_jni.so` exist.
+- Confirm `output/android/<abi>/libffmpeg.so` exists.
 - Inspect dynamic dependencies and confirm there is no `TEXTREL`, no split
   FFmpeg dependency such as `libavcodec.so`, and no external shared dependency
   such as `libopus.so`.

@@ -12,17 +12,14 @@ Java sample app.
 The target Android integration shape is:
 
 - `libffmpeg.so`
-  - one native FFmpeg runtime library
+  - one native FFmpeg runtime and JNI entry library
   - produced by linking FFmpeg static archives into a shared library
   - replaces Android app integration against multiple `libav*.so` files
-- `libffmpeg_jni.so`
-  - JNI entry library for Java
-  - links against `libffmpeg.so`
   - exposes common FFmpeg CLI-style operations
 - Java sample app
   - Android sample project written in Java
   - no Kotlin source and no Kotlin Gradle plugin
-  - demonstrates loading and calling the native libraries
+  - demonstrates loading and calling the native library
 
 The long-term packaging target is an optional AAR containing the Java wrapper
 and selected ABI libraries.
@@ -40,14 +37,14 @@ Implemented:
   - `cmake/ffmpeg-shared/`
   - links FFmpeg static archives into `libffmpeg.so`
   - folds enabled external static libraries into `libffmpeg.so`
-  - builds `libffmpeg_jni.so`
+  - folds the JNI bridge and FFmpeg CLI entry point into `libffmpeg.so`
   - supports outputting to `output/android/<abi>/`
   - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` without
     split FFmpeg shared-library dependencies
   - verified for `arm64-v8a` and `x86_64` with `--enable-libopus`
 - Java wrapper:
   - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
-  - loads `ffmpeg` and `ffmpeg_jni`
+  - loads `ffmpeg`
   - exposes `version()` and `execute(String[] args)`
   - runs FFmpeg CLI arguments through the JNI wrapper synchronously
 - Java sample app:
@@ -63,7 +60,7 @@ Implemented:
 - unified CMake build entry:
   - `ffmpeg-android-maker-cmake.sh`
   - runs the static FFmpeg build
-  - runs the CMake shared/JNI build
+  - runs the CMake shared library build
   - validates dynamic dependencies and text relocations
   - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`
 
@@ -79,10 +76,10 @@ Source-controlled inputs:
 ```text
 ffmpeg-android-maker.sh          legacy shared FFmpeg build entry
 ffmpeg-android-maker-static.sh   static FFmpeg build entry for CMake aggregation
-ffmpeg-android-maker-cmake.sh    end-to-end static plus CMake shared/JNI entry
+ffmpeg-android-maker-cmake.sh    end-to-end static plus CMake shared entry
 scripts/                         shared Bash build helpers and component scripts
 cmake/ffmpeg-shared/             CMake project that produces libffmpeg.so
-java/                            Java wrapper source for libffmpeg_jni.so
+java/                            Java wrapper source for libffmpeg.so
 sample-java/                     Java-only Android sample app
 docs/                            design notes and build documentation
 tools/                           host setup references
@@ -200,9 +197,7 @@ This produces:
 
 ```text
 output/android/arm64-v8a/libffmpeg.so
-output/android/arm64-v8a/libffmpeg_jni.so
 output/android/x86_64/libffmpeg.so
-output/android/x86_64/libffmpeg_jni.so
 ```
 
 The vanilla CMake path has also been locally verified for the remaining ABIs
@@ -219,9 +214,7 @@ contains only:
 
 ```text
 output/android/arm64-v8a/libffmpeg.so
-output/android/arm64-v8a/libffmpeg_jni.so
 output/android/x86_64/libffmpeg.so
-output/android/x86_64/libffmpeg_jni.so
 ```
 
 Lower-level CMake command for debugging:
@@ -244,7 +237,6 @@ Expected output:
 
 ```text
 output/android/arm64-v8a/libffmpeg.so
-output/android/arm64-v8a/libffmpeg_jni.so
 ```
 
 The CMake wrapper currently links:
@@ -265,7 +257,7 @@ FFmpeg.Result output = FFmpeg.executeWithOutput(new String[] {"-hide_banner", "-
 ```
 
 `execute(...)` prepends the native `ffmpeg` program name internally and calls
-the FFmpeg `fftools` entry point from `libffmpeg_jni.so`. The call is currently
+the FFmpeg `fftools` entry point from `libffmpeg.so`. The call is currently
 synchronous and intended for short commands or background-thread usage from the
 app. `executeWithOutput(...)` additionally captures native stdout/stderr so the
 Java sample can display FFmpeg CLI output.
@@ -299,8 +291,7 @@ The initial `--enable-libopus` validation confirmed for `arm64-v8a` and
 
 - `CONFIG_LIBOPUS`, `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER`
   are enabled in the FFmpeg static build.
-- each ABI output directory contains only `libffmpeg.so` and
-  `libffmpeg_jni.so`.
+- each ABI output directory contains only `libffmpeg.so`.
 - Dynamic dependency inspection does not show `TEXTREL`, split `libav*.so`, or
   `libopus.so` dependencies.
 
@@ -334,9 +325,7 @@ classes.jar
 assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt
 assets/ffmpeg/NOTICE.txt
 jni/arm64-v8a/libffmpeg.so
-jni/arm64-v8a/libffmpeg_jni.so
 jni/x86_64/libffmpeg.so
-jni/x86_64/libffmpeg_jni.so
 proguard.txt
 ```
 
@@ -352,9 +341,7 @@ The verified debug APK contains:
 
 ```text
 lib/arm64-v8a/libffmpeg.so
-lib/arm64-v8a/libffmpeg_jni.so
 lib/x86_64/libffmpeg.so
-lib/x86_64/libffmpeg_jni.so
 ```
 
 The sample also includes a dependency-free instrumentation runner for device
@@ -385,12 +372,12 @@ The active implementation plan is:
 
 1. Keep the legacy shared build as a known-good baseline.
 2. Build FFmpeg static archives per ABI.
-3. Link those archives into one `libffmpeg.so` with CMake.
-4. Add `libffmpeg_jni.so`.
-5. Add a Java-only Android sample app.
-6. Package the Java wrapper and selected ABI libraries as an AAR.
-7. Expand validation to the remaining supported ABIs.
-8. Expand external-library validation beyond the initial `libopus` path.
+3. Link those archives, the JNI bridge, and the FFmpeg CLI entry point into
+   one `libffmpeg.so` with CMake.
+4. Add a Java-only Android sample app.
+5. Package the Java wrapper and selected ABI libraries as an AAR.
+6. Expand validation to the remaining supported ABIs.
+7. Expand external-library validation beyond the initial `libopus` path.
 
 ## License
 
