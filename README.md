@@ -1,390 +1,150 @@
 # FFmpeg Android CMake Maker
 
-This fork is based on
-[`Javernaut/ffmpeg-android-maker`](https://github.com/Javernaut/ffmpeg-android-maker).
-The original project is a Bash-based FFmpeg cross-compilation system for
-Android. This fork keeps that proven source download and toolchain setup as a
-baseline, then redesigns the Android-facing output around CMake, JNI, and a
-Java sample app.
+**简体中文** | [English](README_EN.md)
 
-## Goal
+用于在 Android 上交叉编译 FFmpeg，并把常见的多个 FFmpeg 动态库聚合为每个
+ABI 一个 `libffmpeg.so`，减少 `libavcodec.so`、`libavformat.so`、
+`libavutil.so` 等拆分库带来的打包、加载和依赖配置，方便直接集成到 Android
+项目或封装为 AAR。
 
-The target Android integration shape is:
+项目通过 Bash 脚本完成源码下载、NDK 交叉编译和参数配置，再使用 CMake 将以下
+内容链接到同一个动态库：
 
-- `libffmpeg.so`
-  - one native FFmpeg runtime and JNI entry library
-  - produced by linking FFmpeg static archives into a shared library
-  - replaces Android app integration against multiple `libav*.so` files
-  - exposes common FFmpeg CLI-style operations
-- Java sample app
-  - Android sample project written in Java
-  - no Kotlin source and no Kotlin Gradle plugin
-  - demonstrates loading and calling the native library
+- FFmpeg 静态库
+- 已启用的第三方静态库，例如 `libopus`、`libx264`、`libx265`
+- FFmpeg CLI 入口、JNI 桥接和 Java 调用接口
 
-The long-term packaging target is an optional AAR containing the Java wrapper
-and selected ABI libraries.
-
-## Current Status
-
-Implemented:
-
-- existing shared-library baseline build verified for `arm64-v8a`
-- static FFmpeg build entry:
-  - `ffmpeg-android-maker-static.sh`
-  - installs static archives under `build/ffmpeg-static/<abi>/`
-  - copies static Android-facing output under `output/static/`
-- CMake wrapper project:
-  - `cmake/ffmpeg-shared/`
-  - links FFmpeg static archives into `libffmpeg.so`
-  - folds enabled external static libraries into `libffmpeg.so`
-  - folds the JNI bridge and FFmpeg CLI entry point into `libffmpeg.so`
-  - supports outputting to `output/android/<abi>/`
-  - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86` without
-    split FFmpeg shared-library dependencies
-  - verified for `arm64-v8a` and `x86_64` with `--enable-libopus`
-- Java wrapper:
-  - `java/com/haoxiqiang/ffmpeg/FFmpeg.java`
-  - loads `ffmpeg`
-  - exposes `version()` and `execute(String[] args)`
-  - runs FFmpeg CLI arguments through the JNI wrapper synchronously
-- Java sample app:
-  - `sample-java/`
-  - Android app module written in Java
-  - no Kotlin plugin
-  - consumes the local `:ffmpeg` Android library module
-- Android library/AAR module:
-  - `sample-java/ffmpeg/`
-  - packages Java wrapper classes
-  - packages native libraries from `output/android/<abi>/`
-  - verified release AAR for `arm64-v8a` and `x86_64`
-- unified CMake build entry:
-  - `ffmpeg-android-maker-cmake.sh`
-  - runs the static FFmpeg build
-  - runs the CMake shared library build
-  - validates dynamic dependencies and text relocations
-  - verified for `arm64-v8a`, `armeabi-v7a`, `x86_64`, and `x86`
-
-Not yet implemented:
-
-- async execution, cancellation, log callback, progress callback
-- broad external-library validation beyond the initial `libopus` path
-
-## Repository Layout
-
-Source-controlled inputs:
+最终产物结构很简单：
 
 ```text
-ffmpeg-android-maker.sh          legacy shared FFmpeg build entry
-ffmpeg-android-maker-static.sh   static FFmpeg build entry for CMake aggregation
-ffmpeg-android-maker-cmake.sh    end-to-end static plus CMake shared entry
-scripts/                         shared Bash build helpers and component scripts
-cmake/ffmpeg-shared/             CMake project that produces libffmpeg.so
-java/                            Java wrapper source for libffmpeg.so
-sample-java/                     Java-only Android sample app
-docs/                            design notes and build documentation
-tools/                           host setup references
+output/android/<abi>/libffmpeg.so
 ```
 
-Generated directories:
+构建脚本会同时检查产物是否包含文本重定位，以及是否意外依赖拆分的
+`libav*.so`。
 
-```text
-sources/   downloaded source cache
-build/     build and install trees
-output/    Android-facing artifacts
-stats/     build diagnostics
-```
+本项目基于
+[`Javernaut/ffmpeg-android-maker`](https://github.com/Javernaut/ffmpeg-android-maker)
+开发，保留原项目的下载与 Android 工具链配置，并增加静态构建、CMake 聚合、
+JNI、Java 示例和 AAR 模块。
 
-Generated directories are disposable and ignored by git.
+## 快速开始
 
-## Requirements
+需要安装 Android SDK、Android NDK 和常用构建工具，包括 `cmake`、`ninja`、
+`nasm`、`pkg-config`、`git`、`curl`、`tar`。Linux 环境可参考
+[`tools/docker/Dockerfile`](tools/docker/Dockerfile)。
 
-Required environment variables:
+先配置 SDK 和 NDK 的绝对路径：
 
 ```bash
 export ANDROID_SDK_HOME=/absolute/path/to/android/sdk
 export ANDROID_NDK_HOME=/absolute/path/to/android/ndk
 ```
 
-The current local validation used:
+推荐使用统一的 CMake 构建入口：
 
 ```bash
-ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk
-ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973
-```
-
-Host tools used by the current build path include:
-
-- `cmake`
-- Android NDK `make`
-- `ninja`
-- `meson`
-- `nasm`
-- `pkg-config`
-- `git`
-- `curl`
-- `tar`
-
-The Dockerfile under `tools/docker/Dockerfile` remains the best executable
-reference for Linux host dependencies inherited from the upstream project.
-
-## Baseline Shared Build
-
-The legacy upstream-style build still works and produces multiple FFmpeg shared
-libraries:
-
-```bash
-ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
-ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker.sh -abis=arm64-v8a
-```
-
-Expected output shape:
-
-```text
-output/lib/arm64-v8a/libavcodec.so
-output/lib/arm64-v8a/libavdevice.so
-output/lib/arm64-v8a/libavfilter.so
-output/lib/arm64-v8a/libavformat.so
-output/lib/arm64-v8a/libavutil.so
-output/lib/arm64-v8a/libswresample.so
-output/lib/arm64-v8a/libswscale.so
-output/include/arm64-v8a/
-```
-
-This is retained as a compatibility and regression baseline.
-
-## Static FFmpeg Build
-
-Build FFmpeg static archives for CMake aggregation:
-
-```bash
-ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
-ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker-static.sh -abis=arm64-v8a
-```
-
-Expected output:
-
-```text
-build/ffmpeg-static/arm64-v8a/lib/libavdevice.a
-build/ffmpeg-static/arm64-v8a/lib/libavfilter.a
-build/ffmpeg-static/arm64-v8a/lib/libavformat.a
-build/ffmpeg-static/arm64-v8a/lib/libavcodec.a
-build/ffmpeg-static/arm64-v8a/lib/libswresample.a
-build/ffmpeg-static/arm64-v8a/lib/libswscale.a
-build/ffmpeg-static/arm64-v8a/lib/libavutil.a
-output/static/lib/arm64-v8a/
-output/static/include/arm64-v8a/
-```
-
-The current static path disables FFmpeg assembly optimizations. This is a
-deliberate first step to avoid non-PIC AArch64 relocation failures when the
-archives are linked into `libffmpeg.so`. Reintroducing assembly safely is a
-later optimization task.
-
-## CMake `libffmpeg.so`
-
-Recommended end-to-end command for the currently verified Android package
-shape:
-
-```bash
-ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
-ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
 ./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64
 ```
 
-This produces:
+完成后会得到：
 
 ```text
 output/android/arm64-v8a/libffmpeg.so
 output/android/x86_64/libffmpeg.so
 ```
 
-The vanilla CMake path has also been locally verified for the remaining ABIs
-with single-ABI commands:
+不传 `-abis` 时默认构建 `x86`、`x86_64`、`armeabi-v7a` 和 `arm64-v8a`。
+
+## 常用配置
 
 ```bash
-./ffmpeg-android-maker-cmake.sh -abis=armeabi-v7a
-./ffmpeg-android-maker-cmake.sh -abis=x86
+# 指定 Android API Level
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a -android=24
+
+# 启用外部库；它们也会被聚合进 libffmpeg.so
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+
+# 构建所有支持的非 GPL 外部库
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a -all-free
+
+# 指定 FFmpeg 版本
+./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --source-tar=8.1.2
 ```
 
-It also checks that the CMake output does not contain `TEXTREL` and does not
-depend on split FFmpeg shared libraries. The current verified Android output
-contains only:
+支持的外部库包括：
+
+- 非 GPL：`libaom`、`libdav1d`、`libmp3lame`、`libopus`、`libtwolame`、
+  `libspeex`、`libvpx`、`libwebp`、`libfreetype`、`libfribidi`、
+  `mbedtls`、`libbluray`、`libxml2`
+- GPL：`libx264`、`libx265`
+
+完整参数和已经验证的组合见
+[`docs/external-libraries.md`](docs/external-libraries.md)。启用 `libx264` 或
+`libx265` 会同时启用 FFmpeg 的 GPL 配置，发布产物前请确认对应的许可证义务。
+
+## Android 集成
+
+可以把 `output/android/` 下需要的 ABI 目录复制到应用的 `jniLibs`：
 
 ```text
-output/android/arm64-v8a/libffmpeg.so
-output/android/x86_64/libffmpeg.so
+app/src/main/jniLibs/
+├── arm64-v8a/libffmpeg.so
+└── x86_64/libffmpeg.so
 ```
 
-Lower-level CMake command for debugging:
+Java 包装层位于 `java/com/haoxiqiang/ffmpeg/`，内部通过下面的方式加载单库：
 
-Configure and build the shared wrapper:
-
-```bash
-cmake -S cmake/ffmpeg-shared \
-  -B build/cmake/ffmpeg-shared/arm64-v8a \
-  -DCMAKE_TOOLCHAIN_FILE=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973/build/cmake/android.toolchain.cmake \
-  -DANDROID_ABI=arm64-v8a \
-  -DANDROID_PLATFORM=android-21 \
-  -DFFMPEG_STATIC_ROOT=/Users/haoxiqiang/workspace/ffmpeg-android-maker/build/ffmpeg-static/arm64-v8a \
-  -DFFMPEG_OUTPUT_DIR=/Users/haoxiqiang/workspace/ffmpeg-android-maker/output/android/arm64-v8a
-
-cmake --build build/cmake/ffmpeg-shared/arm64-v8a
+```java
+System.loadLibrary("ffmpeg");
 ```
 
-Expected output:
-
-```text
-output/android/arm64-v8a/libffmpeg.so
-```
-
-The CMake wrapper currently links:
-
-- FFmpeg static archives with `--whole-archive`
-- enabled external static archives installed under `build/external/<abi>/lib`
-  with `--whole-archive`
-- Android system libraries: `android`, `log`, `mediandk`, `z`, `m`, `atomic`
-- Android 15 16 KB page size linker flag:
-  - `-Wl,-z,max-page-size=16384`
-
-The current JNI wrapper provides:
+它提供版本查询、FFmpeg 命令执行、输出获取、日志回调、进度回调和取消操作：
 
 ```java
 String version = FFmpeg.version();
-int result = FFmpeg.execute(new String[] {"-version"});
-FFmpeg.Result output = FFmpeg.executeWithOutput(new String[] {"-hide_banner", "-formats"});
+
+FFmpeg.Result result = FFmpeg.executeWithOutput(new String[] {
+    "-hide_banner", "-i", inputPath, "-c", "copy", outputPath
+});
 ```
 
-`execute(...)` prepends the native `ffmpeg` program name internally and calls
-the FFmpeg `fftools` entry point from `libffmpeg.so`. The call is currently
-synchronous and intended for short commands or background-thread usage from the
-app. `executeWithOutput(...)` additionally captures native stdout/stderr so the
-Java sample can display FFmpeg CLI output.
+命令执行是同步的，应用中应放到工作线程运行。`FFmpeg.execute(...)` 的参数不需要
+包含 `ffmpeg` 程序名。
 
-Remaining JNI work:
-
-- cancellation
-- log callback
-- progress callback
-- stronger guarantees around repeated command execution and global FFmpeg CLI
-  state
-
-### External Libraries
-
-The CMake path reuses the existing external-library argument parsing and
-component scripts. For example, `libopus` can be enabled with:
-
-```bash
-ANDROID_SDK_HOME=/Users/haoxiqiang/Library/Android/sdk \
-ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64 --enable-libopus
-```
-
-The static stage builds enabled external libraries into
-`build/external/<abi>/`, configures FFmpeg with the component-provided flags,
-and the CMake stage links the resulting external `.a` archives into
-`libffmpeg.so`.
-
-The initial `--enable-libopus` validation confirmed for `arm64-v8a` and
-`x86_64`:
-
-- `CONFIG_LIBOPUS`, `CONFIG_LIBOPUS_DECODER`, and `CONFIG_LIBOPUS_ENCODER`
-  are enabled in the FFmpeg static build.
-- each ABI output directory contains only `libffmpeg.so`.
-- Dynamic dependency inspection does not show `TEXTREL`, split `libav*.so`, or
-  `libopus.so` dependencies.
-
-Complex external-library combinations still need matrix validation, especially
-where archive order, transitive libraries, or GPL licensing are involved.
-
-## Android Library And Java Sample
-
-Build the Java-only sample, instrumentation APK, and release AAR after
-generating `output/android/<abi>`:
+`sample-java/` 包含纯 Java 示例应用和 Android Library 模块，可用于验证调用或
+生成包含 Java 包装层与 `libffmpeg.so` 的 AAR：
 
 ```bash
 cd sample-java
-JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
-/Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
-  --offline :app:assembleDebug :app:assembleDebugAndroidTest :ffmpeg:assembleRelease
+./gradlew -PffmpegAbis=arm64-v8a,x86_64 :ffmpeg:assembleRelease
 ```
 
-The Android library module:
-
-- lives under `sample-java/ffmpeg`
-- references the Java wrapper from `../../java`
-- packages native libraries from `../../output/android`
-- packages notice and build-script license metadata under `assets/ffmpeg/`
-- produces `sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar`
-
-The verified release AAR contains:
+AAR 输出位置：
 
 ```text
-classes.jar
-assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt
-assets/ffmpeg/NOTICE.txt
-jni/arm64-v8a/libffmpeg.so
-jni/x86_64/libffmpeg.so
-proguard.txt
+sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar
 ```
 
-The sample app:
+## 构建入口
 
-- depends on `project(":ffmpeg")`
-- calls `FFmpeg.version()`
-- calls `FFmpeg.executeWithOutput(new String[] {"-version"})`
-- provides a scrollable output panel for FFmpeg CLI text
-- does not use Kotlin
+| 脚本 | 用途 |
+| --- | --- |
+| `ffmpeg-android-maker-cmake.sh` | 推荐入口；静态编译后聚合为单个 `libffmpeg.so` |
+| `ffmpeg-android-maker-static.sh` | 只生成 FFmpeg 和外部依赖的静态库 |
+| `ffmpeg-android-maker.sh` | 保留的原始兼容入口；生成多个 FFmpeg 动态库 |
 
-The verified debug APK contains:
+下载源码、构建中间文件和最终输出分别位于 `sources/`、`build/`、`stats/` 和
+`output/`。这些目录都是可重新生成的，不属于源码状态。
 
-```text
-lib/arm64-v8a/libffmpeg.so
-lib/x86_64/libffmpeg.so
-```
+更多实现说明：
 
-The sample also includes a dependency-free instrumentation runner for device
-regression checks:
-
-```bash
-adb install -r sample-java/app/build/outputs/apk/debug/app-debug.apk
-adb install -r sample-java/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell am instrument -w \
-  com.haoxiqiang.ffmpegsample.test/com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation
-```
-
-The runner verifies `FFmpeg.version()`, `ffmpeg -version`, and
-`ffmpeg -hide_banner -formats`.
-
-The latest local regression ran on an `arm64-v8a` emulator with the APK
-containing both `arm64-v8a` and `x86_64` native libraries.
-
-## Design Notes
-
-Detailed planning lives in:
-
-- `docs/cmake-redesign-plan.md`
-- `docs/build-flow.md`
-- `docs/external-libraries.md`
-
-The active implementation plan is:
-
-1. Keep the legacy shared build as a known-good baseline.
-2. Build FFmpeg static archives per ABI.
-3. Link those archives, the JNI bridge, and the FFmpeg CLI entry point into
-   one `libffmpeg.so` with CMake.
-4. Add a Java-only Android sample app.
-5. Package the Java wrapper and selected ABI libraries as an AAR.
-6. Expand validation to the remaining supported ABIs.
-7. Expand external-library validation beyond the initial `libopus` path.
+- [`docs/build-flow.md`](docs/build-flow.md)
+- [`docs/cmake-redesign-plan.md`](docs/cmake-redesign-plan.md)
+- [`docs/external-libraries.md`](docs/external-libraries.md)
 
 ## License
 
-This fork keeps the original project's MIT-licensed build scripts. See
-`LICENSE.txt`. The Android library module also packages this build-script
-license and a redistribution notice under `assets/ffmpeg/`.
-
-Produced FFmpeg binaries have their own license obligations. The current first
-path is intended to stay LGPL-only by default. Enabling GPL libraries such as
-`libx264` or `libx265` changes the resulting binary licensing obligations.
+构建脚本沿用原项目的 MIT License，见 [`LICENSE.txt`](LICENSE.txt)。FFmpeg 和
+外部库有各自的许可证要求；实际发布时应根据启用的组件和 FFmpeg 配置确认合规
+方式。
