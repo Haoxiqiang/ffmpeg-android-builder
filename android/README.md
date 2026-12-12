@@ -41,7 +41,11 @@ adb shell am instrument -w \
 
 Look for `summary=PASS`. All profiles exercise stream copying, MP4 track
 readability, faststart, session cancellation and 100 subsequent executions.
-The minimal profile omits WAV probe and transcode tests.
+All profiles also exercise local HLS, TS, Matroska, WebM, native AAC encoding,
+packet trimming and rotation removal. The minimal profile skips WAV-specific
+tests. Run `./tools/verify/media-fixtures.sh` from the repository root with
+host FFmpeg 9.1 and libopus, libmp3lame and libx265 to regenerate the extra
+fixtures. These encoders are only used for fixture generation.
 
 The offline fixtures contain one second of solid red video and silence.
 Recreate them from `app/src/androidTest/assets/` with

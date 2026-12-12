@@ -54,6 +54,9 @@ jobs:
             -PffmpegAbis="${{ matrix.abis }}" -PffmpegProfile="${{ matrix.profile }}" \
             :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository \
             :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify minimum profile features
+        if: matrix.profile == 'cloak-remux-min'
+        run: bash tests/shell/min-profile.sh x86_64 armeabi-v7a arm64-v8a
       - name: Verify independent Maven consumption
         working-directory: android
         run: |

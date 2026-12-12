@@ -43,6 +43,24 @@ Gradle 默认使用 cloak-remux 和 API 26。升级时需要同时替换 Java �
 
 [Build and cache](docs/build-flow.md) · [AAR, Maven and device tests](android/README.md)
 
+## FFmpeg 9.1 本地媒体处理
+
+SDK 以 FFmpeg 9.1（Gauss）为目标版本。`cloak-remux-min` 支持 TS 和本地 HLS 转 MP4、
+用 `-vn -c:a copy` 提取 AAC，以及将 WebM/MKV 中的 Opus 或 MP3、AC3、EAC3 转为 AAC。
+这些操作使用原生编解码器，无需额外依赖。调用 `FFmpeg.execute` 时，将 `ffmpeg`
+之后的参数逐个放入字符串数组。
+
+```bash
+ffmpeg -i input.webm -map 0:a:0 -vn -c:a aac -b:a 128k output.m4a
+ffmpeg -i input.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 128k output.mp4
+ffmpeg -i input.ts -c copy output.mp4
+ffmpeg -i input.mp4 -map 0:v:0 -c copy -bsf:v trim=start_type=pkt_index:start=0:end_type=pkt_index:end=5 first-five.mp4
+```
+
+最后一条命令保留前五个视频包。独立播放的片段应从关键帧开始，并考虑帧重排序。
+可用 `-bsf:v side_data=remove=displaymatrix` 移除旋转信息。最小版关闭网络协议和视频编码器。
+对于 VP8、VP9、AV1 视频的 WebM，可使用第一条命令仅转换音轨。详见[升级验证报告](docs/ffmpeg-9.1.md)。
+
 ## 快速开始
 
 需要安装 Android SDK、Android NDK 和常用构建工具，包括 `cmake`、`ninja`、
@@ -84,7 +102,7 @@ output/android/x86_64/libffmpeg.so
 ./build.sh -abis=arm64-v8a -all-free
 
 # 指定 FFmpeg 版本
-./build.sh -abis=arm64-v8a --source-tar=8.1.2
+./build.sh -abis=arm64-v8a --source-tar=9.1
 ```
 
 支持的外部库包括：

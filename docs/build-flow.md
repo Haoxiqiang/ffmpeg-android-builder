@@ -43,11 +43,12 @@ and config/profiles.sh for pins, groups and capability flags.
    and are cached as a group with the linker and configure flags they append.
 3. Configure FFmpeg out of tree. The shared and static installations are in
    build/ffmpeg and build/ffmpeg-static. Cache checks cover ABI, API, NDK,
-   selected sources, configuration, scripts and output checksums. Each ABI
+   selected sources, configuration, scripts and checksums of installed headers and libraries. Each ABI
    retains one active configuration per stage. Switching profiles can replace it.
 4. For android and aar, compile the CLI adapter, JNI and capture code in
-   cmake/ffmpeg-shared. Only this stage depends on JNI files. FFmpeg 8.1.2
-   is the reference version. Other 8.x versions must match the CLI layout.
+   cmake/ffmpeg-shared. Only this stage depends on JNI files. The adapter targets
+   FFmpeg 9.1 only. Git tags and branches must match its private CLI layout.
+   Use a historical checkout to build an older SDK.
    Assembly stays disabled for the static path unless explicitly tested
    with `--asm=on`. On arm64-v8a this also binds symbol references locally
    (-Bsymbolic) for the FFmpeg NEON FFT tables. Use a separate invocation
@@ -55,7 +56,9 @@ and config/profiles.sh for pins, groups and capability flags.
 5. Strip and validate the resulting ELF even on cache hits. Inspect
    build/cmake/ffmpeg-shared/<abi>-dynamic.txt for the SONAME and dependencies.
    The latest report in build/manifest/<abi>.json includes the source revision,
-   configure line, elapsed seconds and sizes. Android reports include SHA-256.
+   configure line, elapsed seconds and sizes. Reports include the version
+   from libavutil/ffversion.h. Android reports also include SHA-256. Keep
+   manifests local if build paths are sensitive.
 6. For aar, Gradle consumes the verified native outputs in prebuilt mode.
    Gradle also supports building from source through the android target.
    See [Android packaging and tests](../android/README.md).

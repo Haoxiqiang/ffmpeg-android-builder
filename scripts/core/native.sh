@@ -54,6 +54,7 @@ build_native() {
   fi
   cd "$BASE_DIR"
   local files=("$FFMPEG_ROOT"/lib/*."$extension" "$build_tree/config.h")
+  files+=("$FFMPEG_ROOT"/include/*/*.h)
   files+=("$build_tree/ffbuild/config.mak" "$build_tree/libavutil/ffversion.h")
   if [[ $extension == a && -d $build_tree/fftools/resources ]]; then
     files+=("$build_tree"/fftools/resources/*.c)

@@ -5,6 +5,9 @@ import android.content.Context;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
 
 final class SampleMedia {
     private static final int SAMPLE_RATE = 8000;
@@ -34,6 +37,26 @@ final class SampleMedia {
 
         writeToneWav(input);
         return input;
+    }
+
+    static String[] opusArgs(Context context, boolean video) throws IOException {
+        File input = new File(context.getCacheDir(), video ? "opus.mkv" : "tone.webm");
+        try (InputStream asset = context.getAssets().open(input.getName());
+             FileOutputStream file = new FileOutputStream(input)) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = asset.read(buffer)) != -1) file.write(buffer, 0, count);
+        }
+        return aacArgs(input, new File(context.getCacheDir(), video ? "opus.mp4" : "tone.m4a"), video);
+    }
+
+    static String[] aacArgs(File input, File output, boolean video) {
+        ArrayList<String> args = new ArrayList<>();
+        Collections.addAll(args, "-y", "-xerror", "-progress", "pipe:1", "-i", input.getPath());
+        if (video) Collections.addAll(args, "-map", "0:v:0", "-c:v", "copy");
+        Collections.addAll(args, "-map", "0:a:0", "-c:a", "aac",
+                "-b:a", "128k", "-ar", "44100", "-ac", "2", output.getPath());
+        return args.toArray(new String[0]);
     }
 
     static String probeCommand(Context context) throws IOException {
@@ -91,7 +114,7 @@ final class SampleMedia {
         return "'" + value.replace("'", "'\\''") + "'";
     }
 
-    private static String joinCommand(String[] args) {
+    static String joinCommand(String[] args) {
         StringBuilder command = new StringBuilder();
         for (String arg : args) {
             if (command.length() > 0) {

@@ -5,10 +5,13 @@ import android.content.Context;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.os.Bundle;
+import android.os.SystemClock;
 
 import com.haoxiqiang.ffmpeg.FFmpeg;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -51,6 +54,15 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             File audio = copyAsset("audio.m4a");
             failures += runRemuxTest(result, video, null);
             failures += runRemuxTest(result, video, audio);
+            try {
+                new ConversionRegression(getTargetContext(), result).run(video, this::copyAsset);
+                result.putString("conversions", "PASS");
+                reportPeakMemory(result);
+            } catch (Exception | AssertionError error) {
+                android.util.Log.e("ConversionRegression", "Conversion failed", error);
+                result.putString("conversions", "FAIL " + error);
+                failures++;
+            }
             int cancellationFailures = runCancellationTest(result, video);
             failures += cancellationFailures;
             if (cancellationFailures == 0) {
@@ -73,10 +85,26 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         finish(failures == 0 ? RESULT_OK : RESULT_FAILED, result);
     }
 
+    // High-water mark for this process through the conversions, before playback.
+    private static void reportPeakMemory(Bundle result) {
+        try (BufferedReader status = new BufferedReader(new FileReader("/proc/self/status"))) {
+            String line;
+            while ((line = status.readLine()) != null) {
+                if (line.startsWith("VmHWM:")) {
+                    result.putString("peak_rss", line.substring(6).trim());
+                    return;
+                }
+            }
+        } catch (IOException | SecurityException ignored) {
+            // Some devices restrict access to procfs.
+        }
+        result.putString("peak_rss", "unavailable");
+    }
+
     private int runVersionApiTest(Bundle result) {
         String version = FFmpeg.version();
-        if (version == null || version.trim().isEmpty()) {
-            result.putString("version_api", "FAIL empty version");
+        if (!"9.1".equals(version)) {
+            result.putString("version_api", "FAIL expected 9.1, got " + version);
             return 1;
         }
 
@@ -229,7 +257,9 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             if (output.exists() && !output.delete()) {
                 throw new IOException("Cannot remove previous result");
             }
+            long started = SystemClock.elapsedRealtime();
             FFmpeg.Result command = FFmpeg.createSession(args).execute();
+            result.putLong(key + "_ms", SystemClock.elapsedRealtime() - started);
             if (command.exitCode != 0) {
                 throw new IOException("exit=" + command.exitCode + " " + snippet(command.output));
             }

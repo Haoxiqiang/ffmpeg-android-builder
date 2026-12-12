@@ -12,6 +12,7 @@
 #include "output_capture.h"
 
 const char *ffmpeg_android_wrapper_version(void);
+int ffmpeg_android_versions_match(void);
 #define FFMPEG_JNI_TAG "FFmpegJNI"
 #define FFMPEG_JNI_EINVAL (-22)
 #define FFMPEG_JNI_ENOMEM (-12)
@@ -28,6 +29,11 @@ static jmethodID progress_callback_on_progress;
 JNIEXPORT jint JNICALL
 JNI_OnLoad(JavaVM *vm, void *reserved) {
   (void) reserved;
+  if (!ffmpeg_android_versions_match()) {
+    __android_log_write(ANDROID_LOG_ERROR, FFMPEG_JNI_TAG,
+                        "FFmpeg runtime and JNI header versions differ");
+    return JNI_ERR;
+  }
   java_vm = vm;
   av_log_set_callback(ffmpeg_android_log_callback);
   return JNI_VERSION_1_6;
@@ -340,6 +346,14 @@ static jobjectArray create_result(JNIEnv *env, jint exit_code, const char *outpu
   return result;
 }
 
+static int run_cli(jsize argc, char **argv) {
+  const int result = ffmpeg_android_cli_main((int) argc + 1, argv);
+  // -report and help commands temporarily replace the process-wide callback.
+  av_log_set_callback(ffmpeg_android_log_callback);
+  ffmpeg_android_cli_finish();
+  return result;
+}
+
 JNIEXPORT jint JNICALL
 Java_com_haoxiqiang_ffmpeg_FFmpeg_executeCommand(JNIEnv *env, jclass clazz, jobjectArray args) {
   (void) clazz;
@@ -353,8 +367,7 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_executeCommand(JNIEnv *env, jclass clazz, jobj
 
   __android_log_print(ANDROID_LOG_INFO, FFMPEG_JNI_TAG, "Executing FFmpeg command with %d args",
                       (int) argc);
-  const int result = ffmpeg_android_cli_main((int) argc + 1, argv);
-  ffmpeg_android_cli_finish();
+  const int result = run_cli(argc, argv);
   release_cli_args(argv, argc);
   return result;
 }
@@ -379,8 +392,7 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_executeForResult(JNIEnv *env, jclass clazz, jo
     return create_result(env, capture_result, "Unable to capture FFmpeg output");
   }
 
-  const int result = ffmpeg_android_cli_main((int) argc + 1, argv);
-  ffmpeg_android_cli_finish();
+  const int result = run_cli(argc, argv);
 
   stop_output_capture(&output_capture);
   release_cli_args(argv, argc);

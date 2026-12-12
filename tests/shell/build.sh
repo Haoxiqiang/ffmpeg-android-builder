@@ -9,7 +9,7 @@ for bad in --profile=no --bogus -abis=bogus -abis=arm, -abis= -android=0 -androi
   expect_failure ./build.sh --dry-run "$bad"
 done
 expect_failure ./build.sh --dry-run --profile=cloak --profile=cloak-min
-expect_failure ./build.sh --dry-run --source-git-tag=n8.1 --source-tar=8.1
+expect_failure ./build.sh --dry-run --source-git-tag=n9.1 --source-tar=9.1
 expect_failure ./build.sh --dry-run --source-git-branch=bad.lock
 expect_failure ./build.sh --dry-run --target=aar -android=37
 ./build.sh --dry-run | grep 'profile=default api=21 abis=x86 x86_64 armeabi-v7a arm64-v8a'
@@ -21,6 +21,15 @@ expect_failure ./build.sh --dry-run --target=aar -android=37
   source scripts/parse-arguments.sh -all-free -opus -all-gpl -x265
   [[ ${#EXTERNAL_LIBRARIES[@]} == 15 && $FFMPEG_GPL_ENABLED == true ]]
 )
+
+minimal=$(./build.sh --dry-run --profile=cloak-remux-min)
+for flag in --disable-network --enable-swresample --enable-encoder=aac \
+            --enable-filter=aresample,aformat,anull,atrim; do
+  [[ $minimal == *" $flag "* ]]
+done
+for component in demuxer:matroska decoder:opus parser:opus bsf:trim bsf:side_data; do
+  grep -Eq -- "--enable-${component%:*}=([^ ]*,)?${component#*:}(,| )" <<< "$minimal"
+done
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -56,7 +65,7 @@ echo 'Pkg.Revision = 28.2' > "$ANDROID_NDK_HOME/source.properties"
 for tool in "$MAKE_EXECUTABLE" "$bin/aarch64-linux-android26-clang" "$bin/i686-linux-android26-clang"; do
   ln -s /usr/bin/true "$tool"
 done
-for version in 8.0 8.1.2; do
+for version in 8.0 9.1; do
   tree=sources/ffmpeg/ffmpeg-$version
   mkdir -p "$tree/fftools"
   echo main > "$tree/fftools/ffmpeg.c"
@@ -67,24 +76,32 @@ cat > scripts/ffmpeg/build-static.sh <<'FIXTURE'
 tree=$BUILD_DIR_FFMPEG_STATIC/build/$ANDROID_ABI
 mkdir -p "$tree/ffbuild" "$tree/libavutil" "$FFMPEG_ROOT/lib" "$FFMPEG_ROOT/include/libavutil"
 echo config > "$tree/config.h"
-echo version > "$tree/libavutil/ffversion.h"
+echo "#define FFMPEG_VERSION \"$FFMPEG_SOURCE_VALUE\"" > "$tree/libavutil/ffversion.h"
+cp "$tree/libavutil/ffversion.h" "$FFMPEG_ROOT/include/libavutil/"
 echo FFMPEG_CONFIGURATION=fixture > "$tree/ffbuild/config.mak"
 echo header > "$FFMPEG_ROOT/include/libavutil/avutil.h"
 echo "$SOURCES_DIR_ffmpeg" > "$FFMPEG_ROOT/lib/libavutil.a"
 echo "$ANDROID_ABI" >> "$BASE_DIR/builds"
+python3 "$SCRIPTS_DIR/core/metadata.py" jni > "$BASE_DIR/$ANDROID_ABI.jni"
 FIXTURE
 fixture() { LDFLAGS=-L/host CPPFLAGS=-I/host PKG_CONFIG_PATH=/host ./build.sh --target=static --profile=cloak-min "$@" > report; }
 fixture -abis=arm64
 fixture -abis=arm64,x86
 grep -q 'Reusing FFmpeg arm64-v8a' report
 [[ $(wc -l < builds) -eq 2 ]]
+grep -q '"ffmpegVersion": "9.1"' build/manifest/arm64-v8a.json
+echo stale > build/ffmpeg-static/arm64-v8a/include/libavutil/ffversion.h
+fixture -abis=arm64 2> header-warning
+grep -q '9.1' output/static/include/arm64-v8a/libavutil/ffversion.h
 echo broken > build/ffmpeg-static/arm64-v8a/lib/libavutil.a
 fixture -abis=arm64 2> checksum-warning
-grep -q 'ffmpeg-8.1.2$' output/static/lib/arm64-v8a/libavutil.a
+grep -q 'ffmpeg-9.1$' output/static/lib/arm64-v8a/libavutil.a
+current_jni=$(cat arm64-v8a.jni)
 fixture -abis=arm64 --source-tar=8.0
+[[ $(cat arm64-v8a.jni) != "$current_jni" ]]
 grep -q 'ffmpeg-8.0$' output/static/lib/arm64-v8a/libavutil.a
-grep -q 'ffmpeg-8.1.2$' output/static/lib/x86/libavutil.a
-[[ $(wc -l < builds) -eq 4 ]]
+grep -q 'ffmpeg-9.1$' output/static/lib/x86/libavutil.a
+[[ $(wc -l < builds) -eq 5 ]]
 echo "Cache, source selection and ABI isolation tests passed"
 
 
@@ -105,5 +122,5 @@ FIXTURE
 fixture -abis=arm64 -opus
 ./build.sh --target=static --profile=cloak -abis=arm64 -opus > report
 [[ $(wc -l < external-builds) -eq 1 ]]
-[[ $(wc -l < builds) -eq 6 ]]
+[[ $(wc -l < builds) -eq 7 ]]
 echo "External cache and flag restoration tests passed"

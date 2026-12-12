@@ -180,6 +180,10 @@ tasks.register("prepareFfmpegNative", Exec) {
 tasks.register("verifyFfmpegNative") {
     dependsOn "prepareFfmpegNative"
     doLast {
+        def versions = new File(repositoryRoot, "config/versions.sh")
+        def release = versions.readLines().find { it.startsWith("FFMPEG_VERSION=") }?.split("=", 2)?.last()
+        if (!release) throw new GradleException("Missing FFMPEG_VERSION in ${versions}")
+        def selectedSource
         selectedAbis.each { abi ->
             File library = new File(nativeOutputRoot, "${abi}/libffmpeg.so")
             File manifest = new File(nativeOutputRoot, "${abi}/manifest.json")
@@ -191,6 +195,14 @@ tasks.register("verifyFfmpegNative") {
                     metadata.androidApi != rootProject.nativeApi) {
                 throw new GradleException("Native ABI, profile or Android API mismatch in ${manifest}")
             }
+            // Git builds can have a generated version string distinct from the tag or branch.
+            def source = [metadata.sourceType, metadata.source, metadata.revision, metadata.ffmpegVersion]
+            if (source.any { !it } || !(metadata.sourceType in ["TAR", "GIT_TAG", "GIT_BRANCH"]) ||
+                    (metadata.sourceType == "TAR" && source.tail().any { it != release }) ||
+                    (selectedSource && source != selectedSource)) {
+                throw new GradleException("Incompatible FFmpeg source in ${manifest}: ${source}. Rebuild all selected ABIs.")
+            }
+            selectedSource = source
             def digest = java.security.MessageDigest.getInstance("SHA-256")
             library.eachByte(65536) { buffer, count -> digest.update(buffer, 0, count) }
             if (metadata.sha256 != digest.digest().encodeHex().toString()) {

@@ -98,6 +98,10 @@ add_library(ffmpeg SHARED
   ${FFMPEG_CLI_SOURCES}
 )
 
+# Keep assertion messages and compiler metadata independent of the host path.
+get_filename_component(repository_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." REALPATH)
+target_compile_options(ffmpeg PRIVATE "-ffile-prefix-map=${repository_root}=.")
+
 if(DEFINED FFMPEG_OUTPUT_DIR)
   set_target_properties(ffmpeg PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${FFMPEG_OUTPUT_DIR}"

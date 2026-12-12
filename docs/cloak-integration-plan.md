@@ -87,16 +87,18 @@ ANDROID_NDK_HOME=/Users/haoxiqiang/Library/Android/sdk/ndk/27.0.12077973 \
 ```
 
 The minimal profile starts from the friendly profile defaults, then adds
-`--disable-everything` and explicitly enables only the Cloak remux surface:
+`--disable-everything` and explicitly enables the following local media components:
 
 - protocols: `file`, `pipe`
-- demuxers: `aac`, `ac3`, `eac3`, `h264`, `hevc`, `hls`, `m4v`, `mov`, `mp3`,
+- demuxers: `aac`, `ac3`, `eac3`, `h264`, `hevc`, `hls`, `m4v`, `matroska`, `mov`, `mp3`,
   `mpegts`
 - muxers: `ipod`, `mov`, `mp4`
-- parsers: `aac`, `ac3`, `h264`, `hevc`, `mpegaudio`
-- decoders: `aac`, `ac3`, `eac3`, `h264`, `hevc`, `mp3`
+- parsers: `aac`, `ac3`, `h264`, `hevc`, `mpegaudio`, `opus`
+- decoders: `aac`, `ac3`, `eac3`, `h264`, `hevc`, `mp3`, `opus`
 - bitstream filters: `aac_adtstoasc`, `h264_mp4toannexb`,
-  `hevc_mp4toannexb`
+  `hevc_mp4toannexb`, `trim`, `side_data`
+- encoder: native `aac`
+- audio: `swresample`, `aresample`, `aformat`, `anull`, `atrim`
 
 This profile is intended to support Cloak's copy-remux command shape:
 
@@ -104,9 +106,9 @@ This profile is intended to support Cloak's copy-remux command shape:
 -i <videoPath> [-i <audioPath> -map 0:v -map 1:a] -c copy -movflags +faststart -y <outputMp4Path>
 ```
 
-It is not intended to pass the broader sample app regression suite because it
-does not include lavfi, transcoding filters, broad codec coverage, or device
-input.
+FFmpeg selects additional CLI filters automatically, including crop, format,
+rotate and transpose. Network protocols, video encoding and lavfi input stay
+disabled. See [9.1 examples](../README_EN.md#local-media-with-ffmpeg-91).
 
 ## Intentional Differences from FFmpegKit
 
@@ -125,7 +127,7 @@ The current replacement output is not an FFmpegKit-compatible drop-in:
 - `--enable-lto`, `--enable-jni`, and `--enable-v4l2-m2m` are not profile
   defaults. They are not required for Cloak's remux path and can be evaluated
   later if binary size or hardware acceleration needs justify them.
-- FFmpegKit reported `--disable-postproc`, but FFmpeg 8.1.2's configure help no
+- FFmpegKit reported `--disable-postproc`, but FFmpeg 9.1's configure help no
   longer exposes that switch in this source tree. The profile omits it and the
   CMake package still does not ship a `libpostproc.so`.
 

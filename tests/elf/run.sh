@@ -36,6 +36,9 @@ reject() {
 "$verify" valid arm64-v8a > report
 grep -q NEEDED report
 grep -q SONAME report
+cp valid leaked
+echo "$work/libavutil/version.h" >> leaked
+BASE_DIR="$work" reject leaked
 reject valid x86_64
 reject valid arm
 READER_STATUS=1 reject valid

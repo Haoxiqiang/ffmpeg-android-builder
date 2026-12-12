@@ -44,9 +44,9 @@ def bridgeTasks = selected.collect { abi ->
         outputs.file(output.map { it.file("libffmpeg_media3.so") })
         doFirst {
             def info = new groovy.json.JsonSlurper().parse(new File(nativeRoot, "manifest.json"))
-            if (info.sourceType == "TAR" &&
-                    !new File(headers, "libavutil/ffversion.h").text.contains('"' + info.revision + '"')) {
-                throw new GradleException("Headers for $abi do not match the FFmpeg release in manifest.json")
+            def header = new File(headers, "libavutil/ffversion.h")
+            if (!header.readLines().contains('#define FFMPEG_VERSION "' + info.ffmpegVersion + '"')) {
+                throw new GradleException("Headers for $abi do not match FFmpeg ${info.ffmpegVersion} in manifest.json")
             }
             def ndk = providers.gradleProperty("ffmpegNdkHome").getOrElse(info.ndk)
             environment "ANDROID_NDK_HOME", ndk

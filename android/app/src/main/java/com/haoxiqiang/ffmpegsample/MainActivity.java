@@ -72,7 +72,7 @@ public final class MainActivity extends Activity {
         });
         showVersion();
         appendLog("Ready");
-        prepareSampleMedia();
+        if (!"cloak-remux-min".equals(BuildConfig.FFMPEG_PROFILE)) prepareSampleMedia();
     }
 
     @Override
@@ -216,8 +216,12 @@ public final class MainActivity extends Activity {
         addPreset(row, "Formats", "-hide_banner -formats");
         addPreset(row, "Codecs", "-hide_banner -codecs");
         addPreset(row, "Filters", "-hide_banner -filters");
-        addSamplePreset(row, "Probe WAV", false);
-        addSamplePreset(row, "Transcode WAV", true);
+        addOpusPreset(row, "WebM Opus → AAC", false);
+        addOpusPreset(row, "MKV → MP4", true);
+        if (!"cloak-remux-min".equals(BuildConfig.FFMPEG_PROFILE)) {
+            addSamplePreset(row, "Probe WAV", false);
+            addSamplePreset(row, "Transcode WAV", true);
+        }
 
         LinearLayout wrapper = new LinearLayout(this);
         wrapper.addView(scroller, matchWrap());
@@ -227,6 +231,20 @@ public final class MainActivity extends Activity {
     private void addPreset(LinearLayout row, String title, String command) {
         Button button = secondaryButton(title);
         button.setOnClickListener(view -> commandInput.setText(command));
+        row.addView(button, withRightMargin(wrapWrap(), 8));
+    }
+
+    private void addOpusPreset(LinearLayout row, String title, boolean video) {
+        Button button = secondaryButton(title);
+        button.setOnClickListener(view -> {
+            if (running) return;
+            try {
+                commandInput.setText(SampleMedia.joinCommand(SampleMedia.opusArgs(this, video)));
+            } catch (IOException exception) {
+                setStatus("Sample error", COLOR_ERROR);
+                appendLog("Sample media error: " + exception.getMessage());
+            }
+        });
         row.addView(button, withRightMargin(wrapWrap(), 8));
     }
 

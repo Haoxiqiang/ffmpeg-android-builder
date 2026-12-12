@@ -6,6 +6,6 @@ The Apache License, Version 2.0 is reproduced in LICENSE-AndroidX.txt.
 Adapted files include FfmpegLibrary.java, FfmpegAudioRenderer.java,
 FfmpegAudioDecoder.java, FfmpegDecoderException.java and ffmpeg_jni.cc
 (renamed audio_decoder.cc). Changes include a separate package and library
-loader, narrower codec and output support, and a FFmpeg 8 AAC JNI bridge.
+loader, narrower codec and output support, and an FFmpeg AAC JNI bridge.
 
 The FFmpeg runtime is supplied by ffmpeg-android and has separate licensing.

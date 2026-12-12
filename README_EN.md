@@ -46,6 +46,26 @@ The Java wrapper and JNI library must be upgraded together.
 
 [Build and cache](docs/build-flow.md) · [AAR, Maven and device tests](android/README.md)
 
+## Local media with FFmpeg 9.1
+
+The SDK targets FFmpeg 9.1 (Gauss). `cloak-remux-min` can copy TS or local HLS
+to MP4, extract AAC with `-vn -c:a copy`, and convert WebM/MKV Opus, MP3, AC3
+or EAC3 to AAC. It uses native codecs and requires no external libraries.
+Pass the arguments after `ffmpeg` as separate strings to `FFmpeg.execute`.
+
+```bash
+ffmpeg -i input.webm -map 0:a:0 -vn -c:a aac -b:a 128k output.m4a
+ffmpeg -i input.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 128k output.mp4
+ffmpeg -i input.ts -c copy output.mp4
+ffmpeg -i input.mp4 -map 0:v:0 -c copy -bsf:v trim=start_type=pkt_index:start=0:end_type=pkt_index:end=5 first-five.mp4
+```
+
+The last example keeps the first five video packets. For a decodable
+standalone clip, start at a keyframe and account for frame reordering.
+Use `-bsf:v side_data=remove=displaymatrix` to discard rotation metadata.
+The minimum profile has no network protocols or video encoders. For VP8,
+VP9 and AV1 WebM, use the audio-only example. See the [upgrade report](docs/ffmpeg-9.1.md).
+
 ## Quick Start
 
 Install the Android SDK, Android NDK, and the common build tools, including
@@ -88,7 +108,7 @@ When `-abis` is omitted, the build targets `x86`, `x86_64`, `armeabi-v7a`, and
 ./build.sh -abis=arm64-v8a -all-free
 
 # Select an FFmpeg version
-./build.sh -abis=arm64-v8a --source-tar=8.1.2
+./build.sh -abis=arm64-v8a --source-tar=9.1
 ```
 
 Supported external libraries:

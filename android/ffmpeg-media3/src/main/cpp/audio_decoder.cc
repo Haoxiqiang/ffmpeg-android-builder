@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-// Adapted from AndroidX Media3 1.8.0 ffmpeg_jni.cc for AAC-LC and FFmpeg 8.
+// Adapted from AndroidX Media3 1.8.0 ffmpeg_jni.cc for AAC-LC.
 #include <jni.h>
 #include <cstring>
 #include <new>
@@ -21,9 +21,15 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/avutil.h>
+#include <libavutil/ffversion.h>
 #include <libavutil/mem.h>
 #include <libswresample/swresample.h>
+#include <libswscale/swscale.h>
 }
+
+static_assert(LIBAVCODEC_VERSION_MAJOR == 63 && LIBAVUTIL_VERSION_MAJOR == 61 &&
+              LIBSWRESAMPLE_VERSION_MAJOR == 7 && LIBSWSCALE_VERSION_MAJOR == 10,
+              "The Media3 bridge requires FFmpeg 9.1 headers");
 
 #define LIBRARY_FUNC(TYPE, NAME) \
   extern "C" JNIEXPORT TYPE JNICALL Java_com_haoxiqiang_ffmpeg_media3_FfmpegLibrary_##NAME
@@ -105,7 +111,12 @@ struct AudioDecoder {
 }  // namespace
 
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM*, void*) {
-  return (avcodec_version() >> 16) == LIBAVCODEC_VERSION_MAJOR ? JNI_VERSION_1_6 : JNI_ERR;
+  if (std::strcmp(av_version_info(), FFMPEG_VERSION) != 0 ||
+      avcodec_version() != LIBAVCODEC_VERSION_INT || avutil_version() != LIBAVUTIL_VERSION_INT ||
+      swresample_version() != LIBSWRESAMPLE_VERSION_INT || swscale_version() != LIBSWSCALE_VERSION_INT) {
+    return JNI_ERR;
+  }
+  return JNI_VERSION_1_6;
 }
 
 LIBRARY_FUNC(jstring, ffmpegGetVersion)(JNIEnv* env, jclass) {

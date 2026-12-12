@@ -119,7 +119,7 @@ Current component versions are defined in `config/versions.sh`:
 
 | Component | Version or source selector |
 | --- | --- |
-| `ffmpeg` | CLI-selected, default `8.1.2` tarball |
+| `ffmpeg` | CLI-selected, default `9.1` tarball |
 | `libaom` | `v3.14.1` |
 | `libdav1d` | `1.5.3` |
 | `libmp3lame` | `3.100` |

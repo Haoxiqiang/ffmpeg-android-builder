@@ -7,9 +7,6 @@ void ffmpeg_android_cli_reset_options(void)
     filter_hw_device = NULL;
     dts_delta_threshold = 10;
     dts_error_threshold = 3600 * 30;
-#if FFMPEG_OPT_VSYNC
-    video_sync_method = VSYNC_AUTO;
-#endif
     frame_drop_threshold = 0;
     do_benchmark = do_benchmark_all = do_hex_dump = do_pkt_dump = 0;
     copy_ts = start_at_zero = debug_ts = exit_on_error = abort_on_flags = 0;

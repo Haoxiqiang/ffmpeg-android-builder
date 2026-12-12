@@ -1,9 +1,27 @@
-# Verified against FFmpeg 8.1.2. Other 8.x checkouts must also match this layout.
+# The adapter includes private FFTools implementation files from FFmpeg 9.1.
 file(STRINGS "${FFMPEG_SOURCE_DIR}/libavutil/version.h" avutil_major
-  REGEX "^#define +LIBAVUTIL_VERSION_MAJOR +60$")
+  REGEX "^#define +LIBAVUTIL_VERSION_MAJOR +61$")
 if(NOT avutil_major)
-  message(FATAL_ERROR "The Android CLI adapter requires FFmpeg 8.x (libavutil 60)")
+  message(FATAL_ERROR "The Android CLI adapter requires FFmpeg 9.1 (libavutil 61)")
 endif()
+foreach(lib avutil avcodec avformat avdevice avfilter swscale swresample)
+  foreach(header version.h version_major.h)
+    set(relative_header "lib${lib}/${header}")
+    set(source_header "${FFMPEG_SOURCE_DIR}/${relative_header}")
+    set(installed_header "${FFMPEG_STATIC_ROOT}/include/${relative_header}")
+    # The libavutil version_major.h file is an uninstalled Makefile stub.
+    if(header STREQUAL "version_major.h" AND lib STREQUAL "avutil")
+      continue()
+    endif()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+      "${source_header}" "${installed_header}")
+    file(SHA256 "${source_header}" source_hash)
+    file(SHA256 "${installed_header}" installed_hash)
+    if(NOT source_hash STREQUAL installed_hash)
+      message(FATAL_ERROR "FFmpeg source and installed ${relative_header} differ")
+    endif()
+  endforeach()
+endforeach()
 file(READ "${FFMPEG_STATIC_ROOT}/include/libavutil/ffversion.h" installed_version)
 file(READ "${FFMPEG_BUILD_DIR}/libavutil/ffversion.h" built_version)
 if(NOT installed_version STREQUAL built_version)
@@ -24,7 +42,17 @@ endforeach()
 if(NOT main_text MATCHES "void term_init[(]void[)]\n[{]")
   message(FATAL_ERROR "Unsupported FFmpeg terminal initialization")
 endif()
-string(REPLACE "void term_init(void)\n{" "void term_init(void)\n{ return;" main_text "${main_text}")
+# Even explicit -stdin must not enter the overwrite prompt, which resets SIGINT.
+string(REPLACE "void term_init(void)\n{" "void term_init(void)\n{ stdin_interaction = 0; return;"
+  main_text "${main_text}")
+# Move print_report's persistent state into adapter.c so a previous command
+# cannot suppress progress events at the start of the next command.
+set(report_state "static int64_t last_time = -1;\n    static int first_report = 1;")
+string(FIND "${main_text}" "${report_state}" report_offset)
+if(report_offset EQUAL -1)
+  message(FATAL_ERROR "Unsupported FFmpeg print_report state")
+endif()
+string(REPLACE "${report_state}" "" main_text "${main_text}")
 file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_android_main.inc"
   CONTENT "@main_text@" @ONLY)
 
@@ -40,7 +68,7 @@ set(FFMPEG_CLI_SOURCES
   cli/options.c
   "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_sched.c"
   "${FFMPEG_SOURCE_DIR}/fftools/cmdutils.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/opt_common.c"
+  cli/common.c
   "${FFMPEG_SOURCE_DIR}/fftools/sync_queue.c"
   "${FFMPEG_SOURCE_DIR}/fftools/thread_queue.c"
   "${FFMPEG_SOURCE_DIR}/fftools/graph/graphprint.c"
@@ -53,7 +81,9 @@ set(FFMPEG_CLI_SOURCES
   "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_json.c"
   "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_mermaid.c"
   "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_xml.c"
+  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tw_avio.c"
   "${FFMPEG_SOURCE_DIR}/fftools/textformat/tw_buffer.c"
+  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tw_stdout.c"
   "${FFMPEG_BUILD_DIR}/fftools/resources/graph.css.c"
   "${FFMPEG_BUILD_DIR}/fftools/resources/graph.html.c"
 )

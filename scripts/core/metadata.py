@@ -55,6 +55,11 @@ elif sys.argv[1] == "jni":
     print(fingerprint(env["NATIVE_KEY"], paths))
 else:
     root = Path(env["FFMPEG_ROOT"])
+    version_header = root / "include/libavutil/ffversion.h"
+    inputs["ffmpegVersion"] = next(line.split('"')[1] for line in version_header.read_text().splitlines()
+                                   if line.startswith("#define FFMPEG_VERSION "))
+    if inputs["sourceType"] == "TAR" and inputs["ffmpegVersion"] != inputs["source"]:
+        sys.exit(f"Installed FFmpeg version does not match {inputs['source']}")
     artifacts = sorted((root / "lib").glob("*.so" if target == "shared" else "*.a"))
     inputs.update(target=target, cacheKey=env["NATIVE_KEY"], installRoot=str(root),
                   elapsedSeconds=int(sys.argv[2]), cacheHit=env["CACHE_HIT"] == "true",

@@ -46,7 +46,7 @@ ${SOURCES_DIR_ffmpeg}/configure \
   --nm=${FAM_NM} \
   --ranlib=${FAM_RANLIB} \
   --strip=${FAM_STRIP} \
-  --extra-cflags="-O3 -fPIC $DEP_CFLAGS" \
+  --extra-cflags="-O3 -fPIC -ffile-prefix-map=$BASE_DIR=. $DEP_CFLAGS" \
   --extra-ldflags="$EXTRA_LDFLAGS" \
   --disable-shared \
   --enable-static \
@@ -56,6 +56,7 @@ ${SOURCES_DIR_ffmpeg}/configure \
   ${EXTRA_BUILD_CONFIGURATION_FLAGS} \
   $ADDITIONAL_COMPONENTS || exit 1
 
+source "$SCRIPTS_DIR/ffmpeg/prepare-config.sh"
 ${MAKE_EXECUTABLE} clean
 ${MAKE_EXECUTABLE} -j${HOST_NPROC}
 ${MAKE_EXECUTABLE} install

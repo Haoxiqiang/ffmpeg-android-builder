@@ -3,7 +3,7 @@
 The sample's **Media3 FFmpeg Player** opens a [20-second sync clip](../fixture.md).
 Use **Open video** for a local document. Playback starts in **FFmpeg only**.
 The diagnostics report the actual decoder names from ExoPlayer. For the built-in
-clip, expect `ffmpeg8.1.2-h264` and `ffmpeg8.1.2-aac` with FFmpeg 8.1.2.
+clip, expect `ffmpeg9.1-h264` and `ffmpeg9.1-aac` with FFmpeg 9.1.
 The file picker uses Android's Storage Access Framework without broad storage access.
 
 ## Build and publish
