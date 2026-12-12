@@ -74,6 +74,7 @@ def execute(case, command, log, deadline=None):
         timeout = min(timeout, deadline - time.monotonic())
         if timeout <= 0:
             raise subprocess.TimeoutExpired(command, 0)
+    serial = os.environ.get('ANDROID_SERIAL')
     with log.open('w') as output:
         proc = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
                                 start_new_session=True)
@@ -81,14 +82,18 @@ def execute(case, command, log, deadline=None):
             code = proc.wait(timeout=timeout)
         except (KeyboardInterrupt, subprocess.TimeoutExpired):
             if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGKILL)
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
             proc.wait()
-            if deadline is not None and os.environ.get('ANDROID_SERIAL'):
+            if serial and case.startswith('device.'):
                 # Killing adb alone leaves instrumentation running on the device.
                 try:
-                    subprocess.run(['adb', 'shell', 'am', 'force-stop', 'com.haoxiqiang.ffmpegsample'],
-                                   timeout=10, stdout=output, stderr=subprocess.STDOUT)
-                except (OSError, subprocess.TimeoutExpired):
+                    package = 'consumer.ktx' if case == 'device.ktx' else 'com.haoxiqiang.ffmpegsample'
+                    subprocess.run(['adb', '-s', serial, 'shell', 'am', 'force-stop', package],
+                                   timeout=10, stdout=output, stderr=subprocess.STDOUT, check=True)
+                except (OSError, subprocess.SubprocessError):
                     print('Could not stop sample on device', file=output)
             raise
     text = log.read_text(errors='replace')
@@ -142,7 +147,11 @@ def perform(case, opts, data, folder, force, deadline=None):
     try:
         if deadline is not None and time.monotonic() >= deadline:
             raise Blocked('Daily time budget exhausted')
+        if deadline is not None:
+            opts = dict(opts, _deadline=deadline)
         snap = inputs(case, opts)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise Blocked('Daily time budget exhausted')
         key = row['fingerprint'] = fingerprint(snap)
         if 'device' in snap:
             target = data['environment'].setdefault('device', snap['device'])
@@ -215,7 +224,9 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
-    deadline = time.monotonic() + DAILY_SECONDS if opts['suite'] == 'daily' and not planning else None
+    short_cases = set(expand('daily', opts['profile'])) | {'device.ktx', 'device.playback-matrix'}
+    bounded = bool(cases) and set(cases) <= short_cases
+    deadline = time.monotonic() + DAILY_SECONDS if bounded and not planning else None
     build_failed = False
     for case in cases:
         if build_failed:

@@ -105,6 +105,36 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue(all(r['reused'] for r in again['results']))
             self.assertEqual(execute.call_count, 3)
 
+    def test_short_cases_share_budget_even_when_selected_directly(self):
+        for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx',
+                     'device.regression', 'device.playback-quick', 'device.playback-soak'):
+            with self.subTest(case=case), patch.object(runner, 'execute', return_value=(
+                    'FAIL', 'fixture', {})) as execute:
+                self.invoke('run', '--case', case, exit_code=1)
+                self.assertEqual(execute.call_args.args[3] is None, case == 'device.playback-soak')
+
+    def test_timeout_cleanup_is_scoped_to_selected_target(self):
+        command = [sys.executable, '-c', 'import time; time.sleep(30)']
+        for case, package in [('device.ktx', 'consumer.ktx'),
+                              ('device.jni-quick', 'com.haoxiqiang.ffmpegsample')]:
+            with self.subTest(case=case), patch.dict(os.environ, ANDROID_SERIAL='emulator-5554'), \
+                    patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(
+                        1, 'adb')) as cleanup:
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    runner.execute(case, command, Path('timeout.log'), runner.time.monotonic() + .1)
+                self.assertEqual(cleanup.call_args.args[0],
+                                 ['adb', '-s', 'emulator-5554', 'shell', 'am', 'force-stop', package])
+                self.assertIn('Could not stop', Path('timeout.log').read_text())
+
+    def test_daily_resume_after_disconnection(self):
+        with patch.object(runner, 'execute', return_value=('PASS', '', {})):
+            self.versions['device.playback-quick'] = 'missing'
+            partial = self.invoke('run', '--suite', 'daily', exit_code=1)
+            self.assertEqual(partial['results'][1]['status'], 'BLOCKED')
+            self.versions.clear()
+            final = self.invoke('resume', '--run', partial['run_id'])
+            self.assertEqual([r['reused'] for r in final['results']], [True, False, True])
+
     def test_daily_exhaustion_does_not_start_more_work(self):
         with patch.object(runner, 'DAILY_SECONDS', 0), patch.object(runner, 'execute') as execute:
             report = self.invoke('run', '--suite', 'daily', exit_code=1)

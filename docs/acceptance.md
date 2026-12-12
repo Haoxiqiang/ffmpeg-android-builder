@@ -24,7 +24,8 @@ python3 tools/verify/run.py run --suite daily --abi arm64-v8a --serial emulator-
 | 播放短测 | `--case device.playback-quick` | 两次重建、四次 Seek、连续播放 30 秒，时钟偏差 P95 ≤ 100 ms |
 | JNI 短测 | `--case device.jni-quick` | 100 条混合命令、运行中和排队取消各 10 次、3 组采样 |
 
-`--suite daily` 共用 9 分钟执行预算，预留约 1 分钟清理和归档。超时终止当前用例，
+日常用例单独或组合执行时，共用 9 分钟预算，包含设备探测。仅运行 `matrix` 或
+`ktx` 时同样适用。预留约 1 分钟清理和归档。超时终止当前用例，
 未启动的用例标记为 BLOCKED。输入一致时仅复用通过的功能用例。
 短测不能生成 JNI 长稳基线，也不能替代发布前的两小时长稳和性能复测。
 

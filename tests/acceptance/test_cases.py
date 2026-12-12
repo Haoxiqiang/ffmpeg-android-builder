@@ -19,6 +19,17 @@ def write(path, content):
     return path
 
 
+class ProbeTests(unittest.TestCase):
+    def test_remaining_budget_bounds_adb_queries(self):
+        with patch.object(cases.time, 'monotonic', return_value=100), \
+                patch.object(cases.subprocess, 'check_output', return_value='fixture') as query:
+            self.assertEqual(cases.probe('adb', 'devices', deadline=102.5), 'fixture')
+            self.assertEqual(query.call_args.kwargs['timeout'], 2.5)
+            with self.assertRaises(cases.Blocked):
+                cases.probe('adb', 'devices', deadline=100)
+            self.assertEqual(query.call_count, 1)
+
+
 class DeviceCases(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -69,7 +80,7 @@ class DeviceCases(unittest.TestCase):
                                      b'edited' if edited_core == abi else abi.encode())
                         apk.writestr(f'lib/{abi}/libffmpeg_media3.so', b'bridge')
 
-    def probe(self, *args):
+    def probe(self, *args, deadline=None):
         if args == ('adb', 'devices'):
             return 'List of devices attached\n' + ''.join(d + '\tdevice\n' for d in self.devices)
         if args == ('adb', 'shell', 'getprop'):
@@ -132,6 +143,9 @@ class DeviceCases(unittest.TestCase):
                 snap = cases.inputs('device.ktx', self.opts)
                 self.assertIn(str(apk), snap['files'])
                 self.assertNotIn(cases.APKS[0], snap['files'])
+
+    def test_deadline_is_not_part_of_device_identity(self):
+        self.assertEqual(self.snapshot(), self.snapshot(_deadline=123.4))
 
     def test_page_size_fallback(self):
         self.getconf = False

@@ -8,6 +8,7 @@ from consumer import publication_files
 import platform
 import re
 import subprocess
+import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,25 +40,33 @@ def expand(suite, profile):
             yield item
 
 
-def probe(*cmd):
+def probe(*cmd, deadline=None):
+    timeout = 15
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise Blocked('Daily time budget exhausted')
     try:
         return subprocess.check_output(cmd, text=True, stderr=subprocess.STDOUT,
-                                       timeout=15).strip()
+                                       timeout=timeout).strip()
     except (OSError, subprocess.SubprocessError) as exc:
         raise Blocked(f'Cannot query {cmd[0]}') from exc
 
 
 def device(options):
+    def adb(*args):
+        return probe('adb', *args, deadline=options.get('_deadline'))
+
     serial = os.environ.get('ANDROID_SERIAL')
     if not serial:
-        online = [line.split()[0] for line in probe('adb', 'devices').splitlines()
+        online = [line.split()[0] for line in adb('devices').splitlines()
                   if line.endswith('\tdevice')]
         if len(online) != 1 or not online[0].startswith('emulator-'):
             raise Blocked('Select a device with --serial or connect one emulator')
         serial = online[0]
         os.environ['ANDROID_SERIAL'] = serial
     props = {}
-    for line in probe('adb', 'shell', 'getprop').splitlines():
+    for line in adb('shell', 'getprop').splitlines():
         if ']: [' in line:
             key, value = line[1:-1].split(']: [', 1)
             props[key] = value
@@ -65,11 +74,11 @@ def device(options):
         ('api', 'build.version.sdk'), ('abi', 'product.cpu.abi'),
         ('model', 'product.model'), ('build', 'build.fingerprint'))}
     try:
-        info['page_size'] = probe('adb', 'shell', 'getconf', 'PAGE_SIZE')
+        info['page_size'] = adb('shell', 'getconf', 'PAGE_SIZE')
     except Blocked:
         info['page_size'] = ''
     if not info['page_size'].isdigit():
-        smaps = probe('adb', 'shell', 'cat', '/proc/self/smaps')
+        smaps = adb('shell', 'cat', '/proc/self/smaps')
         match = re.search(r'KernelPageSize:\s+(\d+) kB', smaps)
         if match:
             info['page_size'] = str(int(match[1]) * 1024)
@@ -79,8 +88,8 @@ def device(options):
     info['emulator'] = serial.startswith('emulator-') or props.get('ro.kernel.qemu') == '1' or props.get('ro.boot.qemu') == '1'
     if info['emulator']:
         # The same AVD and adb serial can boot with different GPU and CPU settings.
-        cpu = probe('adb', 'shell', 'cat', '/sys/devices/system/cpu/possible')
-        compositor = probe('adb', 'shell', 'dumpsys', 'SurfaceFlinger')
+        cpu = adb('shell', 'cat', '/sys/devices/system/cpu/possible')
+        compositor = adb('shell', 'dumpsys', 'SurfaceFlinger')
         gpu = re.search(r'^\s*GLES:\s*(\S[^\r\n]*)', compositor, re.M)
         if not re.fullmatch(r'[0-9,-]+', cpu) or not gpu:
             raise Blocked('Incomplete emulator CPU/GPU identity')
