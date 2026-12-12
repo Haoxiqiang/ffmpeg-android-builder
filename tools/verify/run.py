@@ -1,0 +1,318 @@
+"""Run Android SDK acceptance cases from the same entry point locally and in CI."""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import uuid
+import zipfile
+
+sys.dont_write_bytecode = True
+from cases import ABIS, APKS, CASES, FRESH, ROOT, SUITES, Blocked, expand, inputs, sha
+from report import write_reports
+import trends
+from compare import compare
+
+STORE = Path(os.environ.get('FFMPEG_VERIFY_HOME', '~/.cache/ffmpeg-android-builder/verification')).expanduser().resolve()
+LOCAL = ROOT / 'stats/verification'
+INVALID = (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile)
+
+
+def save(path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(uuid.uuid4().hex + '.tmp')
+    tmp.write_text(json.dumps(obj, indent=2, sort_keys=True, allow_nan=False) + '\n')
+    tmp.replace(path)
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def fingerprint(snapshot):
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+
+
+def archive(run_id):
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', run_id):
+        raise ValueError('Invalid run ID')
+    return STORE / 'runs' / run_id
+
+
+def previous(case, key):
+    try:
+        ref = load(STORE / 'index' / key)
+        src = archive(ref['run_id'])
+        if sha(src / 'results.json') != ref['digest']:
+            return None
+        old = load(src / 'results.json')
+        if old['run_id'] != ref['run_id'] or not isinstance(old['results'], list):
+            return None
+        row = next(r for r in old['results'] if r['id'] == case)
+        if (row['status'] == 'PASS' and not row['reused'] and row['fingerprint'] == key
+                and fingerprint(load(src / 'manifests' / (case + '.json'))) == key
+                and row['log_sha256'] == sha(src / 'logs' / (case + '.log'))):
+            return src, row
+    except INVALID + (StopIteration,):
+        pass
+    return None
+
+
+def execute(case, command, log):
+    timeout = {'build.sdk': 7200, 'device.jni-soak': 5400,
+               'device.playback-soak': 10800}.get(case, 1200)
+    with log.open('w') as output:
+        proc = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+        try:
+            code = proc.wait(timeout=timeout)
+        except (KeyboardInterrupt, subprocess.TimeoutExpired):
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            raise
+    text = log.read_text(errors='replace')
+    metrics = {k: float(v) for k, v in re.findall(
+        r'^INSTRUMENTATION_RESULT: (\w+)=(-?\d+(?:\.\d+)?)\s*$', text, re.M)}
+    if code:
+        print(text[-3000:], file=sys.stderr)
+        error = re.search(r'^INSTRUMENTATION_RESULT: summary=FAIL (.+)$', text, re.M)
+        return 'FAIL', error[1] if error else f'exit {code}', metrics
+    if case.startswith('device.'):
+        if not re.search(r'^INSTRUMENTATION_RESULT: summary=PASS\s*$', text, re.M):
+            return 'FAIL', 'Missing instrumentation PASS', metrics
+        rss = re.search(r'^INSTRUMENTATION_RESULT: peak_rss=(\d+) kB', text, re.M)
+        if rss:
+            metrics['peak_rss_kb'] = int(rss[1])
+        if case.startswith('device.benchmark'):
+            samples = {}
+            for name, values in re.findall(r'^INSTRUMENTATION_RESULT: (\w+_samples_\w+)=(.+)$', text, re.M):
+                samples[name] = json.loads(values)
+            suffix = '60' if case.endswith('-long') else ''
+            expected = {f'{task}{suffix}_samples_{unit}' for task in ('remux', 'aac')
+                        for unit in ('ns', 'cpu_ms')}
+            if set(samples) != expected or any(
+                    not isinstance(series, list) or len(series) != 11
+                    or any(type(value) is not int or value < 0 for value in series)
+                    for series in samples.values()):
+                return 'FAIL', 'Incomplete benchmark samples', metrics
+            save(log.parent.parent / ('metrics/' + case + '.json'), samples)
+        if case == 'device.jni-soak':
+            try:
+                samples = [json.loads(line) for line in re.findall(
+                    r'^INSTRUMENTATION_STATUS: jni_sample=(.+)$', text, re.M)]
+                metrics.update(trends.summarize(samples))
+            except ValueError as error:
+                return 'FAIL', str(error), metrics
+            save(log.parent.parent / 'metrics/jni.json', samples)
+        limits = load(Path('tests/acceptance/thresholds.json'))[case]
+        for bound, checks in limits.items():
+            for key, limit in checks.items():
+                value = metrics.get(key)
+                if value is None or value < 0 or (value < limit if bound == 'min' else value > limit):
+                    return 'FAIL', f'{key}={value} ({bound} {limit})', metrics
+    return 'PASS', '', metrics
+
+
+def perform(case, opts, data, folder, force):
+    start = time.monotonic()
+    row = dict(id=case, status='BLOCKED', reason='', reused=False, fingerprint='',
+               metrics={}, log=f'logs/{case}.log', duration_s=0)
+    log = folder / row['log'] if folder else None
+    try:
+        snap = inputs(case, opts)
+        key = row['fingerprint'] = fingerprint(snap)
+        if 'device' in snap:
+            target = data['environment'].setdefault('device', snap['device'])
+            if target != snap['device']:
+                raise Blocked('Device changed during verification')
+        if opts['suite'] == 'release':
+            candidate = data.setdefault('candidate', snap['candidate'])
+            if candidate != snap['candidate']:
+                raise Blocked('Candidate changed during verification')
+            for apk in APKS:
+                if data.setdefault('apks', {}).setdefault(apk, snap['files'][apk]) != snap['files'][apk]:
+                    raise Blocked('APK changed during release verification')
+        cached = None if force or case in FRESH else previous(case, key)
+        if not folder:
+            row['status'] = 'REUSE' if cached else 'RUN'
+            row['reason'] = cached[0].name if cached else ' '.join(snap['command'])
+            return row
+        save(folder / 'manifests' / (case + '.json'), snap)
+        if cached:
+            src, original = cached
+            shutil.copyfile(src / row['log'], log)
+            row.update(status='PASS', reused=True, source_run=src.name, metrics=original['metrics'])
+        else:
+            # A failed or interrupted retest invalidates any earlier green result.
+            save(STORE / 'index' / key, {'pending': folder.name})
+            print(f'RUN {case}', flush=True)
+            status, reason, metrics = execute(case, snap['command'], log)
+            row.update(status=status, reason=reason, metrics=metrics)
+            if status == 'PASS' and case == 'device.playback-matrix':
+                if metrics['media3_clips'] != len(snap['matrix']['clips']):
+                    row.update(status='FAIL', reason='Incomplete playback matrix')
+            if status == 'PASS' and case == 'device.jni-soak' and 'device' in snap:
+                identity = baseline_identity(snap)
+                baseline = Path('tests/acceptance/baselines') / (fingerprint(identity) + '.json')
+                if baseline.is_file():
+                    reviewed = load(baseline)
+                    if reviewed['identity'] != identity:
+                        raise Blocked('JNI baseline identity mismatch')
+                    row['baseline_sha256'] = sha(baseline)
+                    failed = trends.regressions(metrics, reviewed['thresholds'])
+                    if failed:
+                        row.update(status='FAIL', reason='Resource growth: ' + ', '.join(failed))
+                elif opts['suite'] == 'release':
+                    row.update(status='BLOCKED', reason='Missing reviewed JNI resource baseline')
+                else:
+                    row['reason'] = 'Uncalibrated resource measurements'
+            if status == 'PASS' and case != 'build.sdk' and inputs(case, opts) != snap:
+                row.update(status='FAIL', reason='Inputs changed during execution')
+    except KeyboardInterrupt:
+        row.update(status='INTERRUPTED', reason='Interrupted by user')
+    except subprocess.TimeoutExpired:
+        row.update(status='FAIL', reason='Timeout')
+    except INVALID + (Blocked,) as exc:
+        row.update(status='BLOCKED', reason=str(exc))
+    if folder:
+        if not log.exists():
+            log.write_text(row['reason'] + '\n')
+        row['log_sha256'] = sha(log)
+    row['duration_s'] = round(time.monotonic() - start, 3)
+    return row
+
+
+def run(opts, planning=False, force=False):
+    run_id = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ-') + uuid.uuid4().hex[:10]
+    folder = None if planning else archive(run_id)
+    data = dict(run_id=run_id, suite=opts['suite'], results=[], complete=False,
+                environment=dict(host=platform.platform(), **opts))
+    if folder:
+        print(f'Run {run_id}', flush=True)
+        (folder / 'logs').mkdir(parents=True)
+        save(folder / 'plan.json', opts)
+    cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
+    build_failed = False
+    for case in cases:
+        if build_failed:
+            row = dict(id=case, status='BLOCKED', reason='Prerequisite failed', reused=False,
+                       metrics={}, log='', duration_s=0, fingerprint='')
+        else:
+            row = perform(case, opts, data, folder, force)
+        print(row['status'], case, 'reused' if row['reused'] else row['reason'], flush=True)
+        data['results'].append(row)
+        if not folder:
+            continue
+        data['complete'] = len(cases) == len(data['results']) and row['status'] != 'INTERRUPTED'
+        save(folder / 'environment.json', data['environment'])
+        save(folder / 'results.json', data)
+        write_reports(folder, data)
+        # Publish each completed check before starting the next long-running case.
+        digest = sha(folder / 'results.json')
+        for done in data['results']:
+            if done['status'] == 'PASS' and not done['reused'] and done['id'] not in FRESH:
+                index = STORE / 'index' / done['fingerprint']
+                owner = load(index)
+                if owner.get('pending', owner.get('run_id')) == run_id:
+                    save(index, dict(run_id=run_id, digest=digest))
+        shutil.copytree(folder, LOCAL / run_id, dirs_exist_ok=True)
+        if row['status'] == 'INTERRUPTED':
+            break
+        if case in ('build.sdk', 'release.candidate') and row['status'] != 'PASS':
+            build_failed = True
+    if planning:
+        return 0
+    print(LOCAL / run_id / 'report.md')
+    return 0 if data['complete'] and all(r['status'] == 'PASS' for r in data['results']) else 1
+
+
+def baseline_identity(snap):
+    native = snap['native'][0]
+    return dict(device=snap['device'], profile=native['profile'], api=native['androidApi'],
+                fixtures=snap['fixtures'], rules=snap['files']['tools/verify/trends.py'])
+
+
+def baseline(run_ids):
+    if len(set(run_ids)) != len(run_ids):
+        raise ValueError('Provide distinct run IDs')
+    measurements = []
+    for name in run_ids:
+        src = archive(name)
+        record = load(src / 'results.json')
+        case = 'device.jni-soak'
+        snap = load(src / 'manifests' / (case + '.json'))
+        row = next((r for r in record['results'] if r['id'] == case), None)
+        if (not row or row['status'] != 'PASS' or row['reused'] or name != record['run_id']
+                or row['fingerprint'] != fingerprint(snap)
+                or row['log_sha256'] != sha(src / 'logs' / (case + '.log'))):
+            raise ValueError('Missing verified JNI result: ' + name)
+        if measurements and key != row['fingerprint']:
+            raise ValueError('JNI calibration requires identical inputs and device')
+        key = row['fingerprint']
+        measurements.append(row['metrics'])
+    identity = baseline_identity(snap)
+    path = 'tests/acceptance/baselines/' + fingerprint(identity) + '.json'
+    result = dict(identity=identity, runs=run_ids, thresholds=trends.calibrate(measurements))
+    print('Review before saving to ' + path, file=sys.stderr)
+    print(json.dumps(result, indent=2, sort_keys=True))
+
+
+def main():
+    os.chdir(ROOT)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='action', required=True)
+    for name in ('plan', 'run', 'resume'):
+        sub = commands.add_parser(name)
+        sub.add_argument('--serial')
+        sub.add_argument('--force', action='store_true')
+        if name == 'resume':
+            sub.add_argument('--run', required=True)
+            continue
+        group = sub.add_mutually_exclusive_group()
+        group.add_argument('--suite', choices=SUITES)
+        group.add_argument('--case', action='append', choices=sorted(CASES))
+        sub.add_argument('--profile', default='default', choices=['default','cloak-remux','cloak-remux-min'])
+        sub.add_argument('--abi')
+        sub.add_argument('--api', type=int, choices=range(21, 37))
+        sub.add_argument('--device-api', type=int)
+        sub.add_argument('--device-abi', choices=ABIS)
+    commands.add_parser('baseline').add_argument('runs', nargs='+')
+    diff = commands.add_parser('compare')
+    diff.add_argument('before')
+    diff.add_argument('after')
+    args = parser.parse_args()
+    if args.action == 'baseline':
+        baseline(args.runs)
+        return 0
+    if args.action == 'compare':
+        print(compare(*(load(archive(name) / 'results.json') for name in (args.before, args.after))))
+        return 0
+    if args.serial:
+        os.environ['ANDROID_SERIAL'] = args.serial
+    if args.action == 'resume':
+        opts = load(archive(args.run) / 'plan.json')
+    else:
+        default = args.profile == 'default'
+        abis = args.abi.split(',') if args.abi else (list(ABIS if default else ABIS[2:]))
+        if not set(abis).issubset(ABIS) or len(set(abis)) != len(abis):
+            parser.error('Expected unique comma-separated Android ABIs')
+        opts = dict(case=list(dict.fromkeys(args.case or [])), suite=args.suite or ('custom' if args.case else 'static'),
+                    profile=args.profile, abi=abis, api=args.api or (21 if default else 26),
+                    device_abi=args.device_abi, device_api=args.device_api)
+    return run(opts, args.action == 'plan', args.force)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except INVALID as error:
+        sys.exit(f'Acceptance data unavailable: {error}')

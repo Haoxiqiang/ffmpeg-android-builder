@@ -17,8 +17,16 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: ./tests/elf/run.sh
-      - run: ./tests/shell/build.sh
+      - name: Test acceptance runner
+        run: python3 -m unittest discover -s tests/acceptance
+      - name: Verify shell and ELF checks
+        run: python3 tools/verify/run.py run --case static.elf --case static.shell
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-static
+          path: stats/verification/
+          if-no-files-found: error
 
   android:
     needs: checks
@@ -42,6 +50,9 @@ jobs:
             min_arch: x86_64
     env:
       NDK_VERSION: 29.0.14206865
+      PROFILE: ${{ matrix.profile }}
+      ABIS: ${{ matrix.abis }}
+      MIN_API: ${{ matrix.min_api }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -64,18 +75,13 @@ jobs:
             -PffmpegAbis="${{ matrix.abis }}" -PffmpegProfile="${{ matrix.profile }}" \
             :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository \
             :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Check core and Media3 public Java APIs
-        run: python3 tests/api/check.py
-      - name: Verify minimum profile features
-        if: matrix.profile == 'cloak-remux-min'
+      - name: Verify public APIs, profile features and independent Maven consumption
         run: |
-          bash tests/shell/min-profile.sh x86_64 armeabi-v7a arm64-v8a
-          bash tests/shell/media3-headers.sh arm64-v8a
-      - name: Verify independent Maven consumption
-        working-directory: android
-        run: |
-          ./gradlew --no-daemon -p ../tests/media3-consumer -Papi=${{ matrix.min_api }} \
-            -Pabis="${{ matrix.abis }}" verifyPlaybackApk
+          cases=(--case package.api --case package.consumer)
+          if [[ "$PROFILE" == cloak-remux-min ]]; then
+            cases+=(--case package.min --case package.headers)
+          fi
+          python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API" "${cases[@]}"
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-${{ matrix.profile }}
@@ -96,9 +102,11 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: |
-            ./tools/verify/device.sh 35 x86_64
-            ./tools/verify/benchmark.sh > benchmark.txt
+          script: >-
+            python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API"
+            --device-api 35 --device-abi x86_64 --case device.regression --case device.benchmark
+      - name: Preserve standalone benchmark log
+        run: cp stats/verification/*/logs/device.benchmark.log benchmark.txt
       - uses: actions/upload-artifact@v4
         with:
           name: benchmark-${{ matrix.profile }}-api35-x86_64
@@ -114,4 +122,12 @@ jobs:
           avd-name: minimum-api-${{ matrix.min_api }}
           api-level: ${{ matrix.min_api }}
           arch: ${{ matrix.min_arch }}
-          script: ./tools/verify/device.sh ${{ matrix.min_api }} ${{ matrix.min_arch }}
+          script: >-
+            python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API"
+            --device-api "$MIN_API" --device-abi "${{ matrix.min_arch }}" --case device.regression
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: verification-${{ matrix.profile }}
+          path: stats/verification/
+          if-no-files-found: error

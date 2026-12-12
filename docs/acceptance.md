@@ -1,0 +1,91 @@
+# SDK 验收
+
+在仓库根目录使用 Python 3.9 及以上版本。静态检查无需 Android SDK。
+构建前按[构建指南](build-flow.md)配置 SDK、NDK 和 JDK。先用 `adb devices`
+确认目标。仅连接一台模拟器时可省略序列号，真机需显式指定。
+
+```bash
+python3 -B -m unittest discover -s tests/acceptance
+python3 tools/verify/run.py plan --suite full
+python3 tools/verify/run.py run --suite static
+python3 tools/verify/run.py run --suite smoke --abi arm64-v8a --serial emulator-5554
+python3 tools/verify/run.py run --suite regression --abi arm64-v8a --serial emulator-5554
+```
+
+| 套件 | 实际执行内容 |
+| --- | --- |
+| static | ELF 校验器、构建参数、下载和缓存测试 |
+| smoke | Gradle 构建 SDK、发布到本地 Maven、生成两个 APK，运行 JNI、转换、播放回归 |
+| package | API 基线、独立 Maven 消费工程，最小配置另查组件和头文件 |
+| regression | 已构建 APK 的功能回归和 30 秒播放循环，含两次播放器重建和四次 Seek |
+| soak | JNI 混合命令与取消，播放器和 Surface 重建、500 次 Seek、连续播放两小时 |
+| benchmark | 短素材和循环至约 60 秒的转封装、Opus 转 AAC |
+| full | 当前 Profile 的静态、构建、打包、回归、长稳和基准测试 |
+| release | [发布流程](release.md)中指定真机的候选包校验、回归、长稳和基准测试 |
+
+默认构建 `default` 的四个 ABI，最低 API 21。两个 Cloak 配置默认使用两个 ARM ABI 和 API 26。
+`--api` 指构建目标，`--device-api` 和 `--device-abi` 限制实际运行环境。
+`package` 和设备套件直接使用已有产物，切换 Profile 后先构建相应 APK。
+`plan` 只检查当前磁盘和连接设备，构建前缺少产物时会显示 BLOCKED。
+
+## 继续上次任务
+
+```bash
+python3 tools/verify/run.py resume --run "$run_id" --serial "$ANDROID_SERIAL"
+python3 tools/verify/run.py run --case device.jni-soak --serial "$ANDROID_SERIAL"
+python3 tools/verify/run.py run --case static.elf --case static.shell --force
+python3 tools/verify/run.py compare "$before" "$after"
+```
+
+从终端首行取得运行 ID。每个用例结束后，报告写入 `stats/verification/<id>/`。
+`report.md` 便于阅读，`junit.xml` 供 CI 使用，`results.json` 记录判定和复用来源。
+`manifests/` 保存输入指纹的原始字段，`logs/` 和 `metrics/` 保存输出和采样。
+
+完整记录另存于 `~/.cache/ffmpeg-android-builder/verification/`，可通过
+`FFMPEG_VERIFY_HOME` 指定长期存储目录。不要将该目录放在构建清理范围内。
+清除本地 stats 后仍可按 ID 恢复。恢复会生成新 ID，保留原始记录。
+
+- 只复用同一用例、输入指纹相同且原始日志、结果和输入快照校验通过的 PASS。
+- APK 或测试 APK、原生库、样本、设备系统、页大小及用例规则变化会使对应设备记录失效。
+- 强制复测一旦开始，旧通过记录即失效。FAIL、BLOCKED 和 INTERRUPTED 均返回非零退出码。
+- Gradle 构建始终进入原有增量构建逻辑。性能和长稳每次重跑，中断的播放时长不累计。
+- CI 上传运行记录。跨主机复用需要同一可信归档和相同输入，不自动导入 PR 产物。
+
+用例组合和阈值见 [suites.json](../tests/acceptance/suites.json) 和
+[thresholds.json](../tests/acceptance/thresholds.json)。替换素材后检查实际内容并更新
+[fixtures.json](../tests/acceptance/fixtures.json)。设备端同时检查源码样本与 APK 条目。
+
+## JNI 资源基线
+
+每轮包含 1,000 次命令、100 次运行中取消和 100 次排队取消。
+每 50 次采样一次，含初始值共 21 组。忽略前 250 次预热，
+对后续三个 250 次窗口分别取中位数。连续两次增长时取较小的增量，单次跳升记为零。
+FD、线程数、Native Heap 字节和 RSS KiB 分开判断。
+
+在指定设备上使用同一批 APK 完整运行至少三次。先检查日志和曲线，排除已有泄漏，
+再用三个不同 ID 生成待审核阈值。
+
+```bash
+python3 tools/verify/run.py baseline "$run1" "$run2" "$run3" > /tmp/jni-baseline.json
+```
+
+工具将建议的仓库路径写到标准错误。审核通过后保存到该路径。
+每项阈值取干净运行中的最大持续增量。无基线时普通测量标注未校准，发布验收返回 BLOCKED。
+
+## 扩展播放样本
+
+日常回归使用仓库内的固定样本。需要验证不同分辨率、帧率、码率、旋转、颜色范围和 GOP 时，
+使用带 libx264 的主机 FFmpeg 与 ffprobe 生成 14 段四秒的 H.264/AAC 视频。
+生成器会检查流属性、关键帧和时间戳。生成的文件仅随本次测试 APK 打包。
+
+```bash
+python3 tools/verify/playback-fixtures.py generate
+./android/gradlew -p android -PffmpegProfile=default -PffmpegAbis=arm64-v8a \
+  -PffmpegPlaybackFixtures="$PWD/stats/playback-fixtures" \
+  :app:assembleDebug :app:assembleDebugAndroidTest
+python3 tools/verify/run.py run --suite matrix --abi arm64-v8a --serial "$ANDROID_SERIAL"
+```
+
+可在生成时追加 `--case 480p24` 缩小范围。以运行快照中的 matrix 列表为准。
+测试逐条检查解码器选择、首帧、音频推进和尾帧，记录首帧时间和丢帧数。
+旋转与颜色用例只验证可播放性，画面方向和像素值需要单独核对。

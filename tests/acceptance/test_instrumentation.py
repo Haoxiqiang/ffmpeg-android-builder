@@ -1,0 +1,60 @@
+"""Replay device output through the host-side gate, without an emulator."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/verify'))
+import run
+
+
+class InstrumentationTests(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(run.ROOT)
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.directory = Path(work.name)
+        (self.directory / 'logs').mkdir()
+
+    def replay(self, case, fields, status=''):
+        result = dict(summary='PASS', **fields)
+        lines = ''.join(f'INSTRUMENTATION_RESULT: {key}={value}\n' for key, value in result.items())
+        log = self.directory / 'logs' / (case + '.log')
+        return run.execute('device.' + case, [sys.executable, '-c', f'print({status + lines!r})'], log)
+
+    def test_drift_and_eos(self):
+        metrics = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=100)
+        self.assertEqual(self.replay('regression', metrics)[0], 'PASS')
+        metrics['media3_clock_p95_ms'] = 101
+        self.assertEqual(self.replay('regression', metrics)[0], 'FAIL')
+        self.assertEqual(self.replay('regression', dict(media3_clock_p95_ms=25))[0], 'FAIL')
+
+    def test_quick_cannot_satisfy_soak(self):
+        fields = dict(media3_clock_p95_ms=28, media3_player_cycles=2, media3_seek_count=4,
+                      media3_lifecycle_cycles=2, media3_surface_cycles=2, media3_playback_ms=30000)
+        self.assertEqual(self.replay('playback-quick', fields)[0], 'PASS')
+        self.assertEqual(self.replay('playback-soak', fields)[0], 'FAIL')
+
+    def test_jni_requires_all_samples(self):
+        fields = dict(jni_commands=1000, jni_samples=21, jni_cancel_running=100, jni_cancel_queued=100)
+        status = ''
+        for cmd in range(0, 1001, 50):
+            sample = dict(commands=cmd, rss_kb=10000, fds=101, native_heap_bytes=20000,
+                          threads=20, cancel_max_ms=100 if cmd else 0)
+            status += 'INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(sample) + '\n'
+        self.assertEqual(self.replay('jni-soak', fields)[0], 'FAIL')
+        verdict, _, metrics = self.replay('jni-soak', fields, status)
+        self.assertEqual(verdict, 'PASS')
+        self.assertEqual(metrics['fds_growth'], 0)
+        self.assertEqual(len(run.load(self.directory / 'metrics/jni.json')), 21)
+
+    def test_benchmark_requires_raw_samples(self):
+        fields = dict(remux_median_ms=3.2, aac_median_ms=10.1)
+        self.assertEqual(self.replay('benchmark', fields)[0], 'FAIL')
+        for task in ('remux', 'aac'):
+            for suffix in ('cpu_ms', 'ns'):
+                fields[f'{task}_samples_{suffix}'] = list(range(11))
+        self.assertEqual(self.replay('benchmark', fields)[0], 'PASS')

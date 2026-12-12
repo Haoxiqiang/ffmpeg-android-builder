@@ -1,0 +1,11 @@
+{
+  "static": ["static.elf", "static.shell"],
+  "smoke": ["build.sdk", "device.regression"],
+  "regression": ["device.regression", "device.playback-quick"],
+  "soak": ["device.jni-soak", "device.playback-soak"],
+  "matrix": ["device.playback-matrix"],
+  "benchmark": ["device.benchmark", "device.benchmark-long"],
+  "package": ["package.api", "package.min", "package.headers", "package.consumer"],
+  "full": ["@static", "build.sdk", "@package", "@regression", "@soak", "@benchmark"],
+  "release": ["release.candidate", "@regression", "@soak", "@benchmark"]
+}

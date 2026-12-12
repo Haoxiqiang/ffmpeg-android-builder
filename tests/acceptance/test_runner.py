@@ -1,0 +1,123 @@
+"""Exercise the real CLI, archive, reports and cache with disposable case inputs."""
+from contextlib import redirect_stderr, redirect_stdout
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/verify'))
+import run as runner
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        root = Path(tmp.name)
+        self.versions = {}
+        self.outcome = root / 'exit_code'
+        self.outcome.write_text('0')
+        self.store = root / 'archive'
+        self.local = root / 'stats/verification'
+        mocks = patch.multiple(runner, STORE=self.store, LOCAL=self.local, inputs=self.snapshot)
+        mocks.start()
+        self.addCleanup(mocks.stop)
+
+    def snapshot(self, case, opts):
+        if self.versions.get(case) == 'missing':
+            raise runner.Blocked('Missing fixture')
+        command = [sys.executable, '-c',
+                   'import sys; print("ok"); sys.exit(int(open(sys.argv[1]).read()))',
+                   str(self.outcome)]
+        return dict(case=case, version=self.versions.get(case, 1), command=command)
+
+    def invoke(self, *args, exit_code=0):
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['run.py', *args]), redirect_stdout(output), redirect_stderr(output):
+            self.assertEqual(runner.main(), exit_code, output.getvalue())
+        folder, = self.local.glob('*')
+        data = runner.load(folder / 'results.json')
+        self.assertEqual(data, runner.load(runner.archive(data['run_id']) / 'results.json'))
+        self.assertTrue((folder / 'report.md').is_file())
+        self.assertTrue((folder / 'junit.xml').is_file())
+        shutil.rmtree(self.local.parent)  # Simulate --clean-all between invocations.
+        return data
+
+    def test_resume_after_clean_and_selective_invalidation(self):
+        a = self.invoke('run', '--suite', 'static')
+        b = self.invoke('resume', '--run', a['run_id'])
+        self.assertTrue(all(r['source_run'] == a['run_id'] for r in b['results']))
+        self.versions['static.shell'] = 2
+        c = self.invoke('run', '--suite', 'static')
+        self.assertEqual({r['id']: r['reused'] for r in c['results']},
+                         {'static.elf': True, 'static.shell': False})
+
+    def test_plan_only_reports_cache_hits(self):
+        self.invoke('run', '--case', 'static.elf')
+        before = set(self.store.rglob('*'))
+        output = io.StringIO()
+        with patch.object(sys, 'argv', ['run.py', 'plan', '--suite', 'static']), redirect_stdout(output):
+            self.assertEqual(runner.main(), 0)
+        self.assertIn('REUSE static.elf', output.getvalue())
+        self.assertIn('RUN static.shell', output.getvalue())
+        self.assertFalse(self.local.exists())
+        self.assertEqual(before, set(self.store.rglob('*')))
+
+    def test_tampered_evidence(self):
+        for file in ('logs/static.elf.log', 'manifests/static.elf.json', 'results.json'):
+            with self.subTest(file=file):
+                first = self.invoke('run', '--case', 'static.elf', '--force')
+                (runner.archive(first['run_id']) / file).write_text('damaged')
+                second = self.invoke('run', '--case', 'static.elf')
+                self.assertFalse(second['results'][0]['reused'])
+
+    def test_forced_failure_invalidates_prior_success(self):
+        args = ('run', '--case', 'static.shell')
+        self.invoke(*args)
+        self.outcome.write_text('1')
+        failed = self.invoke(*args, '--force', exit_code=1)
+        self.assertEqual(failed['results'][0]['status'], 'FAIL')
+        self.outcome.write_text('0')
+        self.assertFalse(self.invoke(*args)['results'][0]['reused'])
+
+    def test_missing_build_prerequisite(self):
+        self.versions['build.sdk'] = 'missing'
+        with patch.object(runner, 'execute') as execute:
+            failed = self.invoke('run', '--suite', 'smoke', exit_code=1)
+            execute.assert_not_called()
+        self.assertEqual([r['status'] for r in failed['results']], ['BLOCKED', 'BLOCKED'])
+
+    def test_benchmark_and_soak_always_execute(self):
+        args = ('run', '--case', 'device.benchmark', '--case', 'device.jni-soak',
+                '--case', 'device.playback-soak')
+        with patch.object(runner, 'execute', return_value=('PASS', '', {})) as execute:
+            self.invoke(*args)
+            repeat = self.invoke(*args)
+            self.assertEqual(execute.call_count, 6)
+            self.assertFalse(any(r['reused'] for r in repeat['results']))
+
+    def test_resume_interrupted_run(self):
+        with patch.object(runner, 'execute', side_effect=[('PASS', '', {}), KeyboardInterrupt()]):
+            partial = self.invoke('run', '--suite', 'static', exit_code=1)
+        self.assertFalse(partial['complete'])
+        self.assertEqual(partial['results'][1]['status'], 'INTERRUPTED')
+        final = self.invoke('resume', '--run', partial['run_id'])
+        self.assertTrue(final['complete'])
+        self.assertEqual([r['reused'] for r in final['results']], [True, False])
+
+    def test_timeout_and_missing_device_summary_fail(self):
+        with patch.object(runner, 'execute', side_effect=subprocess.TimeoutExpired('dummy', 2)):
+            failed = self.invoke('run', '--case', 'static.shell', exit_code=1)
+            self.assertEqual(failed['results'][0]['status'], 'FAIL')
+        failed = self.invoke('run', '--case', 'device.regression', exit_code=1)
+        self.assertEqual(failed['results'][0]['status'], 'FAIL')
+
+
+if __name__ == '__main__':
+    unittest.main()

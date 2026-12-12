@@ -1,0 +1,15 @@
+{
+  "android/app/src/androidTest/assets/audio.m4a": "f396d925f998efe56734e0246587e51a2e9c0d592bc8f18b8bac4734b8d00602",
+  "android/app/src/androidTest/assets/clip.m3u8": "4e18c58308f0572c3711ecd59d304f38064d4579d8247ed08ffa8cd408691cb9",
+  "android/app/src/androidTest/assets/clip0.ts": "107b29aafbc47bbd4feca211606967d73587211b8b6890d5a2771e4ba04720bc",
+  "android/app/src/androidTest/assets/clip1.ts": "490641c65ab3afcb79662494b19ac8fea6a66ee9be4614b58c8b72bdd9e8581b",
+  "android/app/src/androidTest/assets/hevc.mkv": "d8ad54b900c5cbcce677c044464bf1a12c39954e7042173a2d5001a88744cd9a",
+  "android/app/src/androidTest/assets/rotated.mp4": "d2639847f0a338cbf310f7cc9c1c1c27b95ef3f692c9f5b3f7601e1eba8495b3",
+  "android/app/src/androidTest/assets/tone.ac3": "b376124958fb0c2568f0858827a8db9785c00d3dd05f1f90f7b45dd6ccf238bc",
+  "android/app/src/androidTest/assets/tone.eac3": "d12038d7d0c7ad7cc28f3290828f3c5360bb93caf1979de9b4409587c176bccf",
+  "android/app/src/androidTest/assets/tone.mp3": "0c45c1cc14187a4c556e086b56c5e30659ad983c58660409a460e76eba5c63ce",
+  "android/app/src/androidTest/assets/video.mp4": "53a12c4ae00f55c9f96e5953266e9aec9ff74e1615431b7eb8d76e115d339b3e",
+  "android/app/src/main/assets/opus.mkv": "67be2095751aad9b6e0ccde74f5252433ae68ef8f6493338d42d6eb9f5c69c66",
+  "android/app/src/main/assets/tone.webm": "4de6037d846fc12ef783df2b6d5c852f17a320c063c67b10300091e7eeb0d41d",
+  "android/app/src/main/res/raw/sample_h264_aac.mp4": "9a9421e94524f373de5ecd628a1262393d89bfdbbe63d7d73d3ba2157aaa8846"
+}
