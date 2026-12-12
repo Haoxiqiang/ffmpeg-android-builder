@@ -65,8 +65,15 @@ Provide an isolated runner labeled `ffmpeg-release-device` for trusted release
 tags only. It needs Python 3.9+, Bash, unzip and adb with an authorized ARM64
 device. Set the repository secret `FFMPEG_RELEASE_SERIAL` to its adb serial.
 Use a dedicated test device with a compatible debug signing key or a clean
-sample installation. Review the [JNI baseline](acceptance.md) before tagging.
-Missing hardware or calibration prevents publication.
+sample installation. Before tagging, collect three independent runs on this
+device with the same APKs and review the [JNI baseline](acceptance.md#jni-资源基线).
+Each `--suite jni-calibration` run has a nine-minute budget. Keep the reviewed
+JSON in the repository and the original logs on the calibration host.
+
+Release verification checks the baseline before installing the candidate.
+Missing evidence, inconsistent thresholds or a changed baseline file block
+the release. A failed gate stops subsequent workloads, including the two-hour
+playback test if it has not started.
 
 For a local rehearsal use absolute paths to the versioned release directory
 and its freshly unpacked Maven repository. Keep the matching APKs and native

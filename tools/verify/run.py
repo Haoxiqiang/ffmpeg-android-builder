@@ -17,7 +17,7 @@ import uuid
 import zipfile
 
 sys.dont_write_bytecode = True
-from cases import ABIS, APKS, CASES, FRESH, PROFILE_CASES, ROOT, SUITES, Blocked, expand, inputs, sha
+from cases import ABIS, APKS, CASES, FRESH, JNI_WORKLOAD, PROFILE_CASES, ROOT, SUITES, Blocked, expand, inputs, sha
 from report import write_reports
 import trends
 from compare import compare
@@ -25,6 +25,7 @@ from compare import compare
 STORE = Path(os.environ.get('FFMPEG_VERIFY_HOME', '~/.cache/ffmpeg-android-builder/verification')).expanduser().resolve()
 LOCAL = ROOT / 'stats/verification'
 DAILY_SECONDS = 540  # Reserve one minute for cleanup and report publication.
+BASELINES = ROOT / 'tests/acceptance/baselines'
 INVALID = (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile)
 
 
@@ -265,6 +266,18 @@ def perform(case, opts, data, folder, force, deadline=None):
             for apk in APKS:
                 if data.setdefault('apks', {}).setdefault(apk, snap['files'][apk]) != snap['files'][apk]:
                     raise Blocked('APK changed during release verification')
+            # Validate the designated device's calibration before installing any APK.
+            if case == 'release.candidate':
+                calibration = inputs('device.jni-soak', opts)
+                if calibration['device'] != target:
+                    raise Blocked('Device changed during calibration check')
+                data['jni_identity'] = baseline_identity(calibration)
+            if case == 'device.jni-soak' and baseline_identity(snap) != data['jni_identity']:
+                raise Blocked('JNI workload changed during release verification')
+            reviewed, digest = reviewed_baseline(data['jni_identity'])
+            if data.setdefault('baseline_sha256', digest) != digest:
+                raise Blocked('JNI baseline changed during release verification')
+            row['baseline_sha256'] = digest
         cached = None if force or case in FRESH else previous(case, key)
         if not folder:
             row['status'] = 'REUSE' if cached else 'RUN'
@@ -296,19 +309,17 @@ def perform(case, opts, data, folder, force, deadline=None):
                     row.update(status='FAIL', reason='Incomplete playback matrix')
             if status == 'PASS' and case == 'device.jni-soak' and 'device' in snap:
                 identity = baseline_identity(snap)
-                baseline = Path('tests/acceptance/baselines') / (fingerprint(identity) + '.json')
-                if baseline.is_file():
-                    reviewed = load(baseline)
-                    if reviewed['identity'] != identity:
-                        raise Blocked('JNI baseline identity mismatch')
-                    row['baseline_sha256'] = sha(baseline)
+                if opts['suite'] != 'release':
+                    reviewed, digest = reviewed_baseline(identity, required=False)
+                if reviewed is not None:
+                    row['baseline_sha256'] = digest
                     failed = trends.regressions(metrics, reviewed['thresholds'])
                     if failed:
                         row.update(status='FAIL', reason='Resource growth: ' + ', '.join(failed))
-                elif opts['suite'] == 'release':
-                    row.update(status='BLOCKED', reason='Missing reviewed JNI resource baseline')
                 else:
                     row['reason'] = 'Uncalibrated resource measurements'
+            if opts['suite'] == 'release' and sha(baseline_path(data['jni_identity'])) != digest:
+                raise Blocked('JNI baseline changed during release verification')
             if status == 'PASS' and case != 'build.sdk' and inputs(case, opts) != snap:
                 row.update(status='FAIL', reason='Inputs changed during execution')
     except KeyboardInterrupt:
@@ -338,19 +349,21 @@ def run(opts, planning=False, force=False):
     short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {
         'device.ktx', 'device.playback-matrix', 'device.playback-trace', 'device.surface-cpu', 'device.saf', 'device.saf-picker'
     }
-    bounded = bool(cases) and set(cases) <= short_cases
+    bounded = opts['suite'] == 'jni-calibration' or (bool(cases) and set(cases) <= short_cases)
     # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.
     budget = 240 if set(cases) <= PROFILE_CASES else DAILY_SECONDS
     deadline = time.monotonic() + budget if bounded and not planning else None
-    build_failed = False
+    prerequisite_failed = False
     for case in cases:
-        if build_failed:
+        if prerequisite_failed:
             row = dict(id=case, status='BLOCKED', reason='Prerequisite failed', reused=False,
                        metrics={}, log='', duration_s=0, fingerprint='')
         else:
             row = perform(case, opts, data, folder, force, deadline)
         print(row['status'], case, 'reused' if row['reused'] else row['reason'], flush=True)
         data['results'].append(row)
+        if opts['suite'] == 'release' and row['status'] in ('FAIL', 'BLOCKED', 'INTERRUPTED'):
+            prerequisite_failed = True
         if not folder:
             continue
         data['complete'] = len(cases) == len(data['results']) and row['status'] != 'INTERRUPTED'
@@ -369,7 +382,7 @@ def run(opts, planning=False, force=False):
         if row['status'] == 'INTERRUPTED':
             break
         if case in ('build.sdk', 'release.candidate') and row['status'] != 'PASS':
-            build_failed = True
+            prerequisite_failed = True
     if planning:
         return 0
     print(LOCAL / run_id / 'report.md')
@@ -379,38 +392,76 @@ def run(opts, planning=False, force=False):
 def baseline_identity(snap):
     native = snap['native'][0]
     return dict(device=snap['device'], profile=native['profile'], api=native['androidApi'],
-                fixtures=snap['fixtures'], cancellation='output-fd-and-join-v1',
+                fixtures=snap['fixtures'], workload=snap['files'][JNI_WORKLOAD],
                 rules=snap['files']['tools/verify/trends.py'])
 
 
+def baseline_path(identity):
+    return BASELINES / (fingerprint(identity) + '.json')
+
+
+def reviewed_baseline(identity, required=True):
+    path = baseline_path(identity)
+    if not path.is_file():
+        if required:
+            raise Blocked('Missing reviewed JNI resource baseline: ' + path.name)
+        return None, None
+    raw = path.read_bytes()
+    doc = json.loads(raw)
+    if (not isinstance(doc, dict) or doc.get('schema') != 1 or doc.get('identity') != identity
+            or not re.fullmatch('[0-9a-f]{64}', doc.get('input_fingerprint', ''))):
+        raise Blocked('JNI baseline schema or identity mismatch')
+    runs = doc.get('runs')
+    if not isinstance(runs, list) or not all(isinstance(r, dict) for r in runs):
+        raise Blocked('Missing JNI baseline evidence')
+    ids, logs = set(), set()
+    for run in runs:
+        name, digest = run['id'], run['log_sha256']
+        archive(name)  # Check the ID syntax without requiring calibration archives on the runner.
+        if name in ids or digest in logs or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise Blocked('Invalid or duplicate JNI baseline evidence')
+        ids.add(name)
+        logs.add(digest)
+    thresholds = trends.calibrate([r['metrics'] for r in runs])
+    if fingerprint(thresholds) != fingerprint(doc['thresholds']):
+        raise Blocked('JNI baseline thresholds differ from calibration runs')
+    return doc, hashlib.sha256(raw).hexdigest()
+
+
 def baseline(run_ids):
-    if len(set(run_ids)) != len(run_ids):
-        raise ValueError('Provide distinct run IDs')
+    if len(run_ids) < 3 or len(set(run_ids)) != len(run_ids):
+        raise ValueError('Provide at least three distinct run IDs')
     measurements = []
     for name in run_ids:
         src = archive(name)
         record = load(src / 'results.json')
         case = 'device.jni-soak'
         snap = load(src / 'manifests' / (case + '.json'))
-        row = next((r for r in record['results'] if r['id'] == case), None)
-        if (not row or row['status'] != 'PASS' or row['reused'] or name != record['run_id']
+        rows = [r for r in record['results'] if r['id'] == case]
+        if len(rows) != 1 or record.get('complete') is not True:
+            raise ValueError('Incomplete or ambiguous JNI run: ' + name)
+        row = rows[0]
+        if (row['status'] != 'PASS' or row['reused'] is not False or name != record['run_id']
                 or row['fingerprint'] != fingerprint(snap)
                 or row['log_sha256'] != sha(src / 'logs' / (case + '.log'))):
             raise ValueError('Missing verified JNI result: ' + name)
         if measurements and key != row['fingerprint']:
             raise ValueError('JNI calibration requires identical inputs and device')
         key = row['fingerprint']
-        if snap['files']['tools/verify/trends.py'] != sha(ROOT / 'tools/verify/trends.py'):
+        if any(snap['files'].get(path) != sha(ROOT / path) for path in ('tools/verify/trends.py', JNI_WORKLOAD)):
             raise ValueError('JNI measurement rules changed: ' + name)
+        if any(run['log_sha256'] == row['log_sha256'] for run in measurements):
+            raise ValueError('Duplicate JNI measurement log: ' + name)
         samples, measured = jni_evidence((src / 'logs' / (case + '.log')).read_text(errors='replace'))
         if fingerprint(load(src / 'metrics/jni.json')) != fingerprint(samples):
             raise ValueError('JNI samples differ from log: ' + name)
         if any(row['metrics'].get(k) != v for k, v in measured.items()):
             raise ValueError('JNI metrics differ from log: ' + name)
-        measurements.append(measured)
+        measurements.append(dict(id=name, log_sha256=row['log_sha256'], metrics=measured))
     identity = baseline_identity(snap)
-    path = 'tests/acceptance/baselines/' + fingerprint(identity) + '.json'
-    result = dict(identity=identity, runs=run_ids, thresholds=trends.calibrate(measurements))
+    path = 'tests/acceptance/baselines/' + baseline_path(identity).name
+    result = dict(schema=1, identity=identity, input_fingerprint=key, runs=measurements,
+                  thresholds=trends.calibrate([r['metrics'] for r in measurements]))
     print('Review before saving to ' + path, file=sys.stderr)
     print(json.dumps(result, indent=2, sort_keys=True))
 

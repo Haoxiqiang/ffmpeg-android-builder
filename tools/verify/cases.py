@@ -12,6 +12,7 @@ import time
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
+JNI_WORKLOAD = 'android/app/src/androidTest/java/com/haoxiqiang/ffmpegsample/JniSoak.java'
 SUITES = json.loads((ROOT / 'tests/acceptance/suites.json').read_text())
 ABIS = ('x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a')
 APKS = ('android/app/build/outputs/apk/debug/app-debug.apk',
@@ -260,7 +261,7 @@ def inputs(case, opts):
                 raise Blocked(f'Expected isolated {variant} library')
             files.extend([path, 'tools/verify/profile_analysis.py', 'config/profiles.sh'])
         if case in ('device.jni-quick', 'device.jni-soak'):
-            files.append('tools/verify/trends.py')
+            files.extend(['tools/verify/trends.py', JNI_WORKLOAD])
         with zipfile.ZipFile(APKS[0]) as apk:
             if hashlib.sha256(apk.read(f'lib/{abi}/libffmpeg.so')).hexdigest() != data['native'][0]['sha256']:
                 raise Blocked('APK contains a different core library')

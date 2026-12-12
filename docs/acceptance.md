@@ -49,6 +49,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | package | API 基线、NDK C 链接、独立 Maven 消费工程，最小配置另查组件和头文件 |
 | ktx | 校验独立 Kotlin 消费 APK 的核心库和样本，在设备上验证协程和取消 |
 | regression | 已构建 APK 的功能回归和 30 秒播放循环，含两次播放器重建和四次 Seek |
+| jni-calibration | [单轮 JNI 校准](#jni-资源基线)，9 分钟预算，每次实跑，不启动播放器 |
 | soak | JNI 混合命令与取消，播放器和 Surface 重建、500 次 Seek、连续播放两小时 |
 | benchmark | 短素材和循环至约 60 秒的转封装、Opus 转 AAC |
 | full | 当前 Profile 的静态、构建、打包、回归、长稳和基准测试 |
@@ -237,8 +238,15 @@ GLES 通过也不能代替 CPU 验收。
 对后续三个 250 次窗口分别取中位数。连续两次增长时取较小的增量，单次跳升记为零。
 FD、线程数、Native Heap 字节和 RSS KiB 分开判断。
 
-在指定设备上使用同一批 APK 完整运行至少三次。先检查日志和曲线，排除已有泄漏，
-再用三个不同 ID 生成待审核阈值。
+在同一台设备上使用相同 APK 和验收脚本，分至少三次运行以下命令。每次独立归档，
+限时 9 分钟。慢设备可用 `--case device.jni-soak` 完成同一负载。超时或中断的记录不可用。
+
+```bash
+python3 tools/verify/run.py run --suite jni-calibration --serial "$ANDROID_SERIAL"
+```
+
+检查每轮的 `metrics/jni.json` 和 `logs/device.jni-soak.log`，排除持续泄漏后，
+用三个不同 ID 生成待审核阈值。为发布校准时，使用指定 ARM64 真机和 default 配置。
 
 ```bash
 python3 tools/verify/run.py baseline "$run1" "$run2" "$run3" > /tmp/jni-baseline.json
@@ -246,9 +254,14 @@ python3 tools/verify/run.py baseline "$run1" "$run2" "$run3" > /tmp/jni-baseline
 
 生成时逐轮校验输入指纹和原始日志摘要，从日志重算 21 组采样的资源趋势及最大取消耗时，
 再和 `metrics/jni.json`、`results.json` 交叉核对。命令或取消次数不完整、重复上报、
-采样记录不一致、趋势算法版本变化都会拒绝生成。工具将建议的仓库路径写到标准错误。
+采样记录不一致、重复日志、测试负载或趋势算法变化都会拒绝生成。工具将建议的仓库路径写到标准错误。
 审核通过后保存到该路径。模拟器和真机分别校准，不能共用阈值。
-每项阈值取干净运行中的最大持续增量。无基线时普通测量标注未校准，发布验收返回 BLOCKED。
+每项阈值取干净运行中的最大持续增量。基线文件保留校准输入指纹、各轮 ID、日志摘要和测量值。
+原始归档留在校准机。发布时会从基线内的测量值重算阈值，核对设备、配置、样本、
+`JniSoak.java` 和趋势算法，并固定整轮使用的基线文件摘要。
+
+无基线时普通测量标注未校准。发布预检发现基线缺失或无效时返回 BLOCKED，
+不安装 APK。发布过程中任何用例失败或受阻，尚未开始的用例均标记为 BLOCKED。
 
 ## 扩展播放样本
 

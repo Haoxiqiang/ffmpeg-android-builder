@@ -182,6 +182,22 @@ class RunnerTests(unittest.TestCase):
             execute.assert_not_called()
             self.assertTrue(all(r['status'] == 'BLOCKED' for r in report['results']))
 
+    def test_calibration_is_one_fresh_bounded_jni_run(self):
+        args = ('run', '--suite', 'jni-calibration')
+        with patch.object(runner, 'execute', return_value=('PASS', '', {})) as execute:
+            for _ in range(2):
+                start = runner.time.monotonic()
+                report = self.invoke(*args)
+                row, = report['results']
+                self.assertEqual(row['id'], 'device.jni-soak')
+                self.assertFalse(row['reused'])
+                self.assertAlmostEqual(execute.call_args.args[3] - start, 540, delta=5)
+            self.assertEqual(execute.call_count, 2)
+        with patch.object(runner, 'DAILY_SECONDS', 0), patch.object(runner, 'execute') as execute:
+            report = self.invoke(*args, exit_code=1)
+            execute.assert_not_called()
+            self.assertEqual(report['results'][0]['status'], 'BLOCKED')
+
     def test_benchmark_and_soak_always_execute(self):
         args = ('run', '--case', 'device.benchmark', '--case', 'device.jni-soak',
                 '--case', 'device.playback-soak', '--case', 'device.playback-trace')
