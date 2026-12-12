@@ -95,3 +95,38 @@ with longer inputs on physical devices. Media3 timing is sensitive to host
 load. The minimum profile exceeded 100 ms P95 drift twice on a busy two-core
 emulator and reached the 100 ms limit on its first four-core run. After compilation finished,
 the same APK measured 28 ms on four cores.
+
+## Repeated measurements
+
+After assembling both APKs, run the [acceptance runner](acceptance.md) with
+the same profile and ABI list used by Gradle.
+
+```bash
+python3 tools/verify/run.py run --suite benchmark --profile cloak-remux-min \
+  --abi arm64-v8a --serial "$ANDROID_SERIAL"
+python3 tools/verify/run.py compare "$before" "$after"
+```
+
+The short case preserves the existing workloads. The long case loops the
+20-second sync clip three times for MP4 remux and the one-second Opus fixture
+60 times for AAC encoding. Both cases store all eleven wall and CPU samples
+in the run's metrics directory. Compare at least three independent rounds on
+the same device. Record thermal conditions and any separate energy readings
+alongside the results. The runner does not estimate power from CPU time.
+
+## Six-variant device comparison
+
+```bash
+python3 tools/verify/variants.py plan
+python3 tools/verify/variants.py run --serial "$ANDROID_SERIAL" --rounds 3
+```
+
+This builds the arm64 minimum profile in a separate working directory,
+snapshots each variant, then rotates measurement order across rounds.
+The default comparison includes assembly off, assembly on, compact JNI,
+ThinLTO, compact with ThinLTO, and all three enabled. Keep sufficient free
+space for the isolated source and build trees. Look for `complete: true` in
+`stats/variants/<id>/summary.json` before comparing medians. The summary
+includes available battery and thermal readings before and after each run.
+Unsupported counters remain explicitly marked. Charging and background
+activity can affect device-wide battery readings.
