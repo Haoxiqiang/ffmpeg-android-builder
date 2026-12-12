@@ -89,62 +89,12 @@ foreach(FFMPEG_ARCHIVE IN LISTS FFMPEG_ARCHIVES)
   endif()
 endforeach()
 
-set(FFMPEG_ANDROID_CLI_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/ffmpeg_android_cli.c")
-file(READ "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg.c" FFMPEG_CLI_MAIN_SOURCE)
-file(WRITE "${FFMPEG_ANDROID_CLI_SOURCE}" "${FFMPEG_CLI_MAIN_SOURCE}")
-file(APPEND "${FFMPEG_ANDROID_CLI_SOURCE}" [=[
-
-void ffmpeg_android_cli_reset_state(void)
-{
-    received_sigterm = 0;
-    received_nb_signals = 0;
-    atomic_store(&transcode_init_done, 0);
-    ffmpeg_exited = 0;
-}
-
-void ffmpeg_android_cli_cancel(void)
-{
-    sigterm_handler(SIGINT);
-}
-]=])
-
-set(FFMPEG_CLI_SOURCES
-  "${FFMPEG_ANDROID_CLI_SOURCE}"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_dec.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_demux.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_enc.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_filter.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_hw.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_mux.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_mux_init.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_opt.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/ffmpeg_sched.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/cmdutils.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/opt_common.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/sync_queue.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/thread_queue.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/graph/graphprint.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/resources/resman.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/avtextformat.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_compact.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_default.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_flat.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_ini.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_json.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_mermaid.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tf_xml.c"
-  "${FFMPEG_SOURCE_DIR}/fftools/textformat/tw_buffer.c"
-  "${FFMPEG_BUILD_DIR}/fftools/resources/graph.css.c"
-  "${FFMPEG_BUILD_DIR}/fftools/resources/graph.html.c"
-)
-
-set_source_files_properties("${FFMPEG_ANDROID_CLI_SOURCE}" PROPERTIES
-  COMPILE_DEFINITIONS "main=ffmpeg_android_cli_main"
-)
+include(cli/FFmpegCli.cmake)
 
 add_library(ffmpeg SHARED
   ffmpeg_wrapper.c
   ffmpeg_android_jni.c
+  output_capture.c
   ${FFMPEG_CLI_SOURCES}
 )
 
@@ -155,6 +105,7 @@ if(DEFINED FFMPEG_OUTPUT_DIR)
 endif()
 
 target_include_directories(ffmpeg PRIVATE
+  "${CMAKE_CURRENT_BINARY_DIR}"
   "${FFMPEG_STATIC_ROOT}/include"
   "${FFMPEG_BUILD_DIR}"
   "${FFMPEG_BUILD_DIR}/libavutil"
@@ -163,6 +114,14 @@ target_include_directories(ffmpeg PRIVATE
   "${FFMPEG_SOURCE_DIR}/compat/stdbit"
   "${FFMPEG_SOURCE_DIR}/fftools"
 )
+
+set_property(TARGET ffmpeg APPEND PROPERTY LINK_DEPENDS ${FFMPEG_ARCHIVES} ${FFMPEG_EXTERNAL_ARCHIVES})
+
+# AArch64 NEON code addresses FFT tables directly. Bind references to this
+# library's own definitions so lld can resolve them at link time.
+if(ANDROID_ABI STREQUAL "arm64-v8a" AND FFMPEG_ASM_MODE STREQUAL "on")
+  target_link_options(ffmpeg PRIVATE "-Wl,-Bsymbolic")
+endif()
 
 target_link_options(ffmpeg PRIVATE
   "-Wl,-z,max-page-size=16384"

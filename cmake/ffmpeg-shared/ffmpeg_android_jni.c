@@ -1,55 +1,29 @@
 #include <jni.h>
-#include <errno.h>
 #include <pthread.h>
-#include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
 
 #include <android/log.h>
 
 #include "libavutil/log.h"
+#include "cli/adapter.h"
+#include "output_capture.h"
 
 const char *ffmpeg_android_wrapper_version(void);
-int ffmpeg_android_cli_main(int argc, char **argv);
-void ffmpeg_android_cli_reset_state(void);
-void ffmpeg_android_cli_cancel(void);
-
 #define FFMPEG_JNI_TAG "FFmpegJNI"
 #define FFMPEG_JNI_EINVAL (-22)
 #define FFMPEG_JNI_ENOMEM (-12)
 
-typedef struct FFmpegLogBuffer {
-  char *data;
-  size_t length;
-  size_t capacity;
-  int print_prefix;
-} FFmpegLogBuffer;
-
-typedef struct FFmpegOutputCapture {
-  FFmpegLogBuffer buffer;
-  FFmpegLogBuffer progress_line;
-  int saved_stdout;
-  int saved_stderr;
-  int read_fd;
-  int write_fd;
-  pthread_t reader_thread;
-  int reader_started;
-} FFmpegOutputCapture;
-
 static void ffmpeg_android_log_callback(void *ptr, int level, const char *fmt, va_list vl);
 
-static FFmpegLogBuffer *active_log_buffer;
-static pthread_mutex_t cli_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t callback_mutex = PTHREAD_MUTEX_INITIALIZER;
 static JavaVM *java_vm;
 static jobject log_callback;
 static jmethodID log_callback_on_log;
 static jobject progress_callback;
 static jmethodID progress_callback_on_progress;
-static volatile sig_atomic_t command_running;
 
 JNIEXPORT jint JNICALL
 JNI_OnLoad(JavaVM *vm, void *reserved) {
@@ -65,56 +39,33 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_version(JNIEnv *env, jclass clazz) {
   return (*env)->NewStringUTF(env, ffmpeg_android_wrapper_version());
 }
 
-static void release_cli_args(JNIEnv *env, jobjectArray java_args, char **argv, jsize argc) {
-  if (argv == NULL) {
-    return;
+// Output can end in a partial UTF-8 sequence at either the line or capture
+// limit. NewStringUTF requires valid modified UTF-8 and can abort in CheckJNI.
+static jstring decode_utf8(JNIEnv *env, const char *text) {
+  if ((*env)->PushLocalFrame(env, 4) < 0) return NULL;
+  jstring result = NULL;
+  jsize length = (jsize) strlen(text);
+  jbyteArray bytes = (*env)->NewByteArray(env, length);
+  if (!bytes) goto done;
+  (*env)->SetByteArrayRegion(env, bytes, 0, length, (const jbyte *) text);
+  if ((*env)->ExceptionCheck(env)) goto done;
+  jclass string_class = (*env)->FindClass(env, "java/lang/String");
+  if (!string_class) goto done;
+  jmethodID init = (*env)->GetMethodID(env, string_class, "<init>", "([BLjava/lang/String;)V");
+  if (!init) goto done;
+  jstring charset = (*env)->NewStringUTF(env, "UTF-8");
+  if (charset) {
+    result = (jstring) (*env)->NewObject(env, string_class, init, bytes, charset);
   }
-
-  for (jsize index = 0; index < argc; ++index) {
-    if (argv[index + 1] == NULL) {
-      continue;
-    }
-
-    jstring arg = (jstring) (*env)->GetObjectArrayElement(env, java_args, index);
-    if (arg != NULL) {
-      (*env)->ReleaseStringUTFChars(env, arg, argv[index + 1]);
-      (*env)->DeleteLocalRef(env, arg);
-    }
-  }
-
-  free(argv);
+done:
+  return (jstring) (*env)->PopLocalFrame(env, result);
 }
 
-static int append_log_text(FFmpegLogBuffer *buffer, const char *text) {
-  if (buffer == NULL || text == NULL) {
-    return 0;
+static void release_cli_args(char **argv, jsize argc) {
+  for (jsize index = 0; index < argc; ++index) {
+    free(argv[index + 1]);
   }
-
-  const size_t text_length = strlen(text);
-  if (text_length == 0) {
-    return 0;
-  }
-
-  const size_t required = buffer->length + text_length + 1;
-  if (required > buffer->capacity) {
-    size_t next_capacity = buffer->capacity == 0 ? 4096 : buffer->capacity;
-    while (next_capacity < required) {
-      next_capacity *= 2;
-    }
-
-    char *next_data = realloc(buffer->data, next_capacity);
-    if (next_data == NULL) {
-      return FFMPEG_JNI_ENOMEM;
-    }
-
-    buffer->data = next_data;
-    buffer->capacity = next_capacity;
-  }
-
-  memcpy(buffer->data + buffer->length, text, text_length);
-  buffer->length += text_length;
-  buffer->data[buffer->length] = '\0';
-  return 0;
+  free(argv);
 }
 
 static void ffmpeg_android_log_callback(void *ptr, int level, const char *fmt, va_list vl) {
@@ -123,13 +74,7 @@ static void ffmpeg_android_log_callback(void *ptr, int level, const char *fmt, v
   }
 
   char line[2048];
-  av_log_format_line2(ptr, level, fmt, vl, line, sizeof(line),
-                      active_log_buffer == NULL ? NULL : &active_log_buffer->print_prefix);
-
-  if (active_log_buffer != NULL) {
-    append_log_text(active_log_buffer, line);
-  }
-
+  capture_log_line(ptr, level, fmt, vl, line, sizeof(line));
   if (java_vm != NULL) {
     JNIEnv *env = NULL;
     int detach_thread = 0;
@@ -146,7 +91,7 @@ static void ffmpeg_android_log_callback(void *ptr, int level, const char *fmt, v
       pthread_mutex_unlock(&callback_mutex);
 
       if (callback != NULL && on_log != NULL) {
-        jstring message = (*env)->NewStringUTF(env, line);
+        jstring message = decode_utf8(env, line);
         if (message != NULL) {
           (*env)->CallVoidMethod(env, callback, on_log, (jint) level, message);
           (*env)->DeleteLocalRef(env, message);
@@ -176,7 +121,7 @@ static void ffmpeg_android_log_callback(void *ptr, int level, const char *fmt, v
 }
 
 JNIEXPORT void JNICALL
-Java_com_haoxiqiang_ffmpeg_FFmpeg_setLogCallback(JNIEnv *env, jclass clazz, jobject callback) {
+Java_com_haoxiqiang_ffmpeg_FFmpeg_registerLogCallback(JNIEnv *env, jclass clazz, jobject callback) {
   (void) clazz;
 
   jobject next_callback = NULL;
@@ -211,7 +156,7 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_setLogCallback(JNIEnv *env, jclass clazz, jobj
 }
 
 JNIEXPORT void JNICALL
-Java_com_haoxiqiang_ffmpeg_FFmpeg_setProgressCallback(JNIEnv *env, jclass clazz, jobject callback) {
+Java_com_haoxiqiang_ffmpeg_FFmpeg_registerProgressCallback(JNIEnv *env, jclass clazz, jobject callback) {
   (void) clazz;
 
   jobject next_callback = NULL;
@@ -247,13 +192,14 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_setProgressCallback(JNIEnv *env, jclass clazz,
 }
 
 JNIEXPORT void JNICALL
-Java_com_haoxiqiang_ffmpeg_FFmpeg_cancel(JNIEnv *env, jclass clazz) {
-  (void) env;
-  (void) clazz;
+Java_com_haoxiqiang_ffmpeg_FFmpeg_prepareCommand(JNIEnv *env, jclass clazz) {
+  ffmpeg_android_cli_reset_state();
+  av_log_set_callback(ffmpeg_android_log_callback);
+}
 
-  if (command_running) {
-    ffmpeg_android_cli_cancel();
-  }
+JNIEXPORT void JNICALL
+Java_com_haoxiqiang_ffmpeg_FFmpeg_cancelCommand(JNIEnv *env, jclass clazz) {
+  ffmpeg_android_cli_cancel();
 }
 
 static void dispatch_progress(const char *key, const char *value) {
@@ -276,8 +222,8 @@ static void dispatch_progress(const char *key, const char *value) {
     pthread_mutex_unlock(&callback_mutex);
 
     if (callback != NULL && on_progress != NULL) {
-      jstring java_key = (*env)->NewStringUTF(env, key);
-      jstring java_value = (*env)->NewStringUTF(env, value);
+      jstring java_key = decode_utf8(env, key);
+      jstring java_value = java_key ? decode_utf8(env, value) : NULL;
       if (java_key != NULL && java_value != NULL) {
         (*env)->CallVoidMethod(env, callback, on_progress, java_key, java_value);
       }
@@ -300,137 +246,6 @@ static void dispatch_progress(const char *key, const char *value) {
   if (detach_thread) {
     (*java_vm)->DetachCurrentThread(java_vm);
   }
-}
-
-static void dispatch_progress_line(char *line) {
-  char *separator = strchr(line, '=');
-  if (separator == NULL || separator == line || separator[1] == '\0') {
-    return;
-  }
-
-  *separator = '\0';
-  dispatch_progress(line, separator + 1);
-}
-
-static void process_progress_text(FFmpegOutputCapture *capture, const char *text) {
-  if (capture == NULL || text == NULL) {
-    return;
-  }
-
-  for (const char *cursor = text; *cursor != '\0'; ++cursor) {
-    if (*cursor == '\r') {
-      continue;
-    }
-
-    if (*cursor == '\n') {
-      if (capture->progress_line.length > 0) {
-        dispatch_progress_line(capture->progress_line.data);
-        capture->progress_line.length = 0;
-        capture->progress_line.data[0] = '\0';
-      }
-      continue;
-    }
-
-    char next_char[2] = {*cursor, '\0'};
-    append_log_text(&capture->progress_line, next_char);
-  }
-}
-
-static void *read_output_pipe(void *arg) {
-  FFmpegOutputCapture *capture = (FFmpegOutputCapture *) arg;
-  char chunk[4096];
-
-  for (;;) {
-    ssize_t bytes_read = read(capture->read_fd, chunk, sizeof(chunk) - 1);
-    if (bytes_read <= 0) {
-      break;
-    }
-
-    chunk[bytes_read] = '\0';
-    append_log_text(&capture->buffer, chunk);
-    process_progress_text(capture, chunk);
-  }
-
-  close(capture->read_fd);
-  capture->read_fd = -1;
-  return NULL;
-}
-
-static int start_output_capture(FFmpegOutputCapture *capture) {
-  int pipe_fds[2] = {-1, -1};
-
-  memset(capture, 0, sizeof(*capture));
-  capture->saved_stdout = -1;
-  capture->saved_stderr = -1;
-  capture->read_fd = -1;
-  capture->write_fd = -1;
-
-  fflush(NULL);
-
-  if (pipe(pipe_fds) != 0) {
-    return -errno;
-  }
-
-  capture->read_fd = pipe_fds[0];
-  capture->write_fd = pipe_fds[1];
-  capture->saved_stdout = dup(STDOUT_FILENO);
-  capture->saved_stderr = dup(STDERR_FILENO);
-
-  if (capture->saved_stdout < 0 || capture->saved_stderr < 0) {
-    return -errno;
-  }
-
-  if (pthread_create(&capture->reader_thread, NULL, read_output_pipe, capture) != 0) {
-    return FFMPEG_JNI_ENOMEM;
-  }
-  capture->reader_started = 1;
-
-  if (dup2(capture->write_fd, STDOUT_FILENO) < 0 ||
-      dup2(capture->write_fd, STDERR_FILENO) < 0) {
-    return -errno;
-  }
-
-  close(capture->write_fd);
-  capture->write_fd = -1;
-  return 0;
-}
-
-static void stop_output_capture(FFmpegOutputCapture *capture) {
-  fflush(NULL);
-
-  if (capture->saved_stdout >= 0) {
-    dup2(capture->saved_stdout, STDOUT_FILENO);
-    close(capture->saved_stdout);
-    capture->saved_stdout = -1;
-  }
-
-  if (capture->saved_stderr >= 0) {
-    dup2(capture->saved_stderr, STDERR_FILENO);
-    close(capture->saved_stderr);
-    capture->saved_stderr = -1;
-  }
-
-  if (capture->write_fd >= 0) {
-    close(capture->write_fd);
-    capture->write_fd = -1;
-  }
-
-  if (capture->reader_started) {
-    pthread_join(capture->reader_thread, NULL);
-    capture->reader_started = 0;
-  } else if (capture->read_fd >= 0) {
-    close(capture->read_fd);
-    capture->read_fd = -1;
-  }
-
-  if (capture->progress_line.length > 0) {
-    dispatch_progress_line(capture->progress_line.data);
-  }
-
-  free(capture->progress_line.data);
-  capture->progress_line.data = NULL;
-  capture->progress_line.length = 0;
-  capture->progress_line.capacity = 0;
 }
 
 static char **create_cli_args(JNIEnv *env, jobjectArray args, jsize *out_argc, jint *out_error) {
@@ -458,23 +273,27 @@ static char **create_cli_args(JNIEnv *env, jobjectArray args, jsize *out_argc, j
   for (jsize index = 0; index < argc; ++index) {
     jstring arg = (jstring) (*env)->GetObjectArrayElement(env, args, index);
     if (arg == NULL) {
-      release_cli_args(env, args, argv, index);
+      release_cli_args(argv, index);
       __android_log_print(ANDROID_LOG_ERROR, FFMPEG_JNI_TAG, "execute args must not contain null");
       *out_error = FFMPEG_JNI_EINVAL;
       return NULL;
     }
 
-    argv[index + 1] = (char *) (*env)->GetStringUTFChars(env, arg, NULL);
+    const char *text = (*env)->GetStringUTFChars(env, arg, NULL);
+    if (text != NULL) {
+      argv[index + 1] = strdup(text);
+      (*env)->ReleaseStringUTFChars(env, arg, text);
+    }
     (*env)->DeleteLocalRef(env, arg);
 
     if (argv[index + 1] == NULL) {
-      release_cli_args(env, args, argv, index);
+      release_cli_args(argv, index);
       *out_error = FFMPEG_JNI_ENOMEM;
       return NULL;
     }
 
     if (argv[index + 1][0] == '\0') {
-      release_cli_args(env, args, argv, index + 1);
+      release_cli_args(argv, index + 1);
       __android_log_print(ANDROID_LOG_ERROR, FFMPEG_JNI_TAG, "execute args must not contain empty strings");
       *out_error = FFMPEG_JNI_EINVAL;
       return NULL;
@@ -483,7 +302,7 @@ static char **create_cli_args(JNIEnv *env, jobjectArray args, jsize *out_argc, j
     if (index == 0 && strncmp(argv[index + 1], "ffmpeg", 6) == 0) {
       __android_log_print(ANDROID_LOG_ERROR, FFMPEG_JNI_TAG,
                           "execute args should not include the ffmpeg program name");
-      release_cli_args(env, args, argv, index + 1);
+      release_cli_args(argv, index + 1);
       *out_error = FFMPEG_JNI_EINVAL;
       return NULL;
     }
@@ -509,7 +328,7 @@ static jobjectArray create_result(JNIEnv *env, jint exit_code, const char *outpu
   snprintf(exit_code_text, sizeof(exit_code_text), "%d", exit_code);
 
   jstring exit_code_string = (*env)->NewStringUTF(env, exit_code_text);
-  jstring output_string = (*env)->NewStringUTF(env, output == NULL ? "" : output);
+  jstring output_string = exit_code_string ? decode_utf8(env, output == NULL ? "" : output) : NULL;
   if (exit_code_string == NULL || output_string == NULL) {
     return result;
   }
@@ -522,7 +341,7 @@ static jobjectArray create_result(JNIEnv *env, jint exit_code, const char *outpu
 }
 
 JNIEXPORT jint JNICALL
-Java_com_haoxiqiang_ffmpeg_FFmpeg_execute(JNIEnv *env, jclass clazz, jobjectArray args) {
+Java_com_haoxiqiang_ffmpeg_FFmpeg_executeCommand(JNIEnv *env, jclass clazz, jobjectArray args) {
   (void) clazz;
 
   jsize argc = 0;
@@ -534,13 +353,9 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_execute(JNIEnv *env, jclass clazz, jobjectArra
 
   __android_log_print(ANDROID_LOG_INFO, FFMPEG_JNI_TAG, "Executing FFmpeg command with %d args",
                       (int) argc);
-  pthread_mutex_lock(&cli_mutex);
-  ffmpeg_android_cli_reset_state();
-  command_running = 1;
   const int result = ffmpeg_android_cli_main((int) argc + 1, argv);
-  command_running = 0;
-  pthread_mutex_unlock(&cli_mutex);
-  release_cli_args(env, args, argv, argc);
+  ffmpeg_android_cli_finish();
+  release_cli_args(argv, argc);
   return result;
 }
 
@@ -556,24 +371,19 @@ Java_com_haoxiqiang_ffmpeg_FFmpeg_executeForResult(JNIEnv *env, jclass clazz, jo
   }
 
   FFmpegOutputCapture output_capture;
-  pthread_mutex_lock(&cli_mutex);
-  const int capture_result = start_output_capture(&output_capture);
+  const int capture_result = start_output_capture(&output_capture, dispatch_progress);
   if (capture_result < 0) {
-    pthread_mutex_unlock(&cli_mutex);
-    release_cli_args(env, args, argv, argc);
+    stop_output_capture(&output_capture);
+    free(output_capture.buffer.data);
+    release_cli_args(argv, argc);
     return create_result(env, capture_result, "Unable to capture FFmpeg output");
   }
 
-  active_log_buffer = &output_capture.buffer;
-  ffmpeg_android_cli_reset_state();
-  command_running = 1;
   const int result = ffmpeg_android_cli_main((int) argc + 1, argv);
-  command_running = 0;
-  active_log_buffer = NULL;
+  ffmpeg_android_cli_finish();
 
   stop_output_capture(&output_capture);
-  pthread_mutex_unlock(&cli_mutex);
-  release_cli_args(env, args, argv, argc);
+  release_cli_args(argv, argc);
 
   jobjectArray java_result = create_result(env, result, output_capture.buffer.data);
   free(output_capture.buffer.data);
