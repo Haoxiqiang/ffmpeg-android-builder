@@ -18,6 +18,7 @@ case $BUILD_TARGET in
   aar) destination=android/ffmpeg/build/outputs/aar ;;
 esac
 echo "jobs=${JOBS:-auto} abiJobs=$ABI_JOBS cacheKeep=$CACHE_KEEP exportStatic=$EXPORT_STATIC"
+echo "ccache=$USE_CCACHE thinLto=$THIN_LTO compactJni=$COMPACT_JNI"
 echo "output=$BASE_DIR/$destination manifests=$BUILD_DIR/manifest"
 if $DRY_RUN; then exit 0; fi
 
@@ -30,6 +31,9 @@ if (( ABI_JOBS > ${#ABIS_TO_BUILD[@]} )); then ABI_JOBS=${#ABIS_TO_BUILD[@]}; fi
 export HOST_NPROC=$((JOBS / ABI_JOBS))
 echo "Building up to $ABI_JOBS ABI(s) with $HOST_NPROC compile jobs each"
 [[ -d $ANDROID_SDK_HOME && -x $MAKE_EXECUTABLE && -f $ANDROID_NDK_HOME/source.properties ]] || fail "Invalid SDK or NDK"
+if $USE_CCACHE; then
+  command -v ccache >/dev/null || fail "--ccache requires ccache on PATH"
+fi
 for tool in python3 shasum pkg-config; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 if [[ $BUILD_TARGET == android || $BUILD_TARGET == aar ]]; then
   [[ -x $CMAKE_EXECUTABLE ]] || fail "Missing cmake"

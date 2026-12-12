@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+if $THIN_LTO; then EXTRA_BUILD_CONFIGURATION_FLAGS+=" --enable-lto=thin"; fi
+
 # Opt into assembly per ABI only after linker and device verification.
 if [[ $ASM_MODE != on ]]; then
   EXTRA_BUILD_CONFIGURATION_FLAGS+=" --disable-asm"
@@ -58,5 +60,7 @@ ${SOURCES_DIR_ffmpeg}/configure \
 
 source "$SCRIPTS_DIR/ffmpeg/prepare-config.sh"
 ${MAKE_EXECUTABLE} clean
-${MAKE_EXECUTABLE} -j${HOST_NPROC}
-${MAKE_EXECUTABLE} install
+make_args=()
+if $USE_CCACHE; then make_args+=("CC=ccache $FAM_CC"); fi
+"$MAKE_EXECUTABLE" -j"$HOST_NPROC" "${make_args[@]}"
+"$MAKE_EXECUTABLE" "${make_args[@]}" install

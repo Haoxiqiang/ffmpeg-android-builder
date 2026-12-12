@@ -11,10 +11,14 @@ if [[ $REBUILD == jni || $REBUILD == ffmpeg || ! -s $library || ! -s $CMAKE_BUIL
       $(cat "$CMAKE_BUILD_DIR/.inputs") != "$JNI_KEY" ]] ||
    ! shasum -a 256 -c "$CMAKE_BUILD_DIR/.checksums" >/dev/null; then
   rm -rf "$CMAKE_BUILD_DIR"
+  launcher=
+  if $USE_CCACHE; then launcher=ccache; fi
   "$CMAKE_EXECUTABLE" \
     -S "$BASE_DIR/cmake/ffmpeg-shared" -B "$CMAKE_BUILD_DIR" \
     -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$ANDROID_ABI" -DANDROID_PLATFORM="android-$ANDROID_PLATFORM" \
+    -DCMAKE_C_COMPILER_LAUNCHER="$launcher" \
+    -DFFMPEG_THIN_LTO="$THIN_LTO" -DFFMPEG_COMPACT_JNI="$COMPACT_JNI" \
     -DFFMPEG_ASM_MODE="$ASM_MODE" \
     -DFFMPEG_STATIC_ROOT="$FFMPEG_ROOT" -DFFMPEG_SOURCE_DIR="$SOURCES_DIR_ffmpeg" \
     -DFFMPEG_BUILD_DIR="$family/build/$ANDROID_ABI" \

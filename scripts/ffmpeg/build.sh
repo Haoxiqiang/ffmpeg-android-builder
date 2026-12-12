@@ -56,5 +56,7 @@ cd "$BUILD_DIR_FFMPEG/build/$ANDROID_ABI"
 
 source "$SCRIPTS_DIR/ffmpeg/prepare-config.sh"
 ${MAKE_EXECUTABLE} clean
-${MAKE_EXECUTABLE} -j${HOST_NPROC}
-${MAKE_EXECUTABLE} install
+make_args=()
+if $USE_CCACHE; then make_args+=("CC=ccache $FAM_CC"); fi
+"$MAKE_EXECUTABLE" -j"$HOST_NPROC" "${make_args[@]}"
+"$MAKE_EXECUTABLE" "${make_args[@]}" install

@@ -13,6 +13,9 @@ expect_failure ./build.sh --dry-run --source-git-tag=n9.1 --source-tar=9.1
 expect_failure ./build.sh --dry-run --source-git-branch=bad.lock
 expect_failure ./build.sh --dry-run --target=aar -android=37
 expect_failure ./build.sh --dry-run --target=shared --export-static
+expect_failure ./build.sh --dry-run --target=static --thin-lto
+expect_failure ./build.sh --dry-run --target=shared --compact-jni
+./build.sh --dry-run --ccache --compact-jni --thin-lto | grep 'ccache=true thinLto=true compactJni=true'
 ./build.sh --dry-run | grep 'profile=default api=21 abis=x86 x86_64 armeabi-v7a arm64-v8a'
 ./ffmpeg-android-maker.sh --dry-run | grep 'target=shared'
 ./ffmpeg-android-maker-static.sh --print-config --profile=cloak | grep 'target=static profile=cloak-remux api=26 abis=armeabi-v7a arm64-v8a'
@@ -152,6 +155,14 @@ android_fixture 2> jni-warning
 echo changed > cmake/ffmpeg-shared/example.c
 android_fixture
 [[ $(wc -l < links) -eq 4 && $(wc -l < builds) -eq 5 ]]
+android_fixture --compact-jni
+[[ $(wc -l < links) -eq 5 && $(wc -l < builds) -eq 5 ]]
+android_fixture
+grep -q 'Reusing JNI' report
+ln -s /usr/bin/true "$bin/ccache"
+android_fixture --ccache
+grep -q 'Reusing JNI' report
+grep -q '"ccache": true' output/android/arm64-v8a/manifest.json
 echo "JNI cache, ELF gate and optional static export tests passed"
 
 # Changing profile flags invalidates FFmpeg but preserves dependencies and
@@ -202,3 +213,20 @@ FIXTURE
 expect_failure fixture -abis=arm64,x86 -opus --abi-jobs=2 --jobs=4
 [[ -f worker-finished && ! -e build/ffmpeg-static/x86/.inputs ]]
 echo "Cache eviction and parallel worker tests passed"
+
+# ThinLTO changes native archives. Compact exports only change the JNI key.
+android_fixture --thin-lto -opus --jobs=2
+grep -q '"thinLto": true' output/android/arm64-v8a/manifest.json
+grep -q '"cacheHit": false' output/android/arm64-v8a/manifest.json
+android_fixture --thin-lto -opus --jobs=2
+grep -q 'Reusing FFmpeg' report
+mkdir -p tools/verify
+cp "$root/tools/verify/cache.py" tools/verify/
+python3 tools/verify/cache.py --json > sizes.json
+python3 - <<'CHECK'
+import json
+with open("sizes.json") as stream:
+    entries = json.load(stream)
+assert any(e["activeBytes"] and e["inactiveBytes"] for e in entries)
+CHECK
+echo "Optimization flags and native cache report tests passed"

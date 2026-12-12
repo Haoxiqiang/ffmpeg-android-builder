@@ -39,6 +39,9 @@ grep -q SONAME report
 cp valid leaked
 echo "$work/libavutil/version.h" >> leaked
 BASE_DIR="$work" reject leaked
+cp valid alias
+echo "/tmp/sdk-check/fftools/ffmpeg.c" >> alias
+BASE_DIR=/private/tmp/sdk-check reject alias
 reject valid x86_64
 reject valid arm
 READER_STATUS=1 reject valid

@@ -21,6 +21,7 @@ inputs = dict(abi=abi, androidApi=int(env["ANDROID_PLATFORM"]),
               externalLibraries=libraries,
               externalSources={lib: Path(env["SOURCES_DIR_" + lib]).name for lib in libraries},
               gpl=env["FFMPEG_GPL_ENABLED"] == "true",
+              thinLto=env["THIN_LTO"] == "true",
               assembly=env["ASM_MODE"], mode="shared" if target == "shared" else "static",
               profileFlags=env["FFMPEG_PROFILE_CONFIGURATION_FLAGS"].split())
 
@@ -58,7 +59,7 @@ elif sys.argv[1] == "jni":
     paths = [base / "scripts/core/android.sh"]
     paths.extend((base / "cmake/ffmpeg-shared").rglob("*"))
     checksums = Path(env["FFMPEG_ROOT"]) / ".checksums"
-    print(fingerprint([env["NATIVE_KEY"], digest(checksums)], paths))
+    print(fingerprint([env["NATIVE_KEY"], digest(checksums), env["COMPACT_JNI"]], paths))
 elif sys.argv[1] == "published":
     root = Path(env["FFMPEG_ROOT"])
     dest = Path(sys.argv[2])
@@ -82,7 +83,8 @@ else:
     if inputs["sourceType"] == "TAR" and inputs["ffmpegVersion"] != inputs["source"]:
         sys.exit(f"Installed FFmpeg version does not match {inputs['source']}")
     artifacts = sorted((root / "lib").glob("*.so" if target == "shared" else "*.a"))
-    inputs.update(target=target, cacheKey=env["NATIVE_KEY"], installRoot=str(root),
+    inputs.update(ccache=env["USE_CCACHE"] == "true", compactJni=env["COMPACT_JNI"] == "true",
+                  target=target, cacheKey=env["NATIVE_KEY"], installRoot=str(root),
                   elapsedSeconds=int(sys.argv[2]), cacheHit=env["CACHE_HIT"] == "true",
                   artifacts={p.name: p.stat().st_size for p in artifacts})
     stages = ["external", "ffmpeg", "publish"]

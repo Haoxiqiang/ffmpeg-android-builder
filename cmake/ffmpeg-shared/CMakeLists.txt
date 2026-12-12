@@ -101,6 +101,12 @@ add_library(ffmpeg SHARED
 # Keep assertion messages and compiler metadata independent of the host path.
 get_filename_component(repository_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." REALPATH)
 target_compile_options(ffmpeg PRIVATE "-ffile-prefix-map=${repository_root}=.")
+# On macOS, CMake can write /tmp or /var into compile commands after realpath
+# resolved the project to /private/tmp or /private/var.
+if(CMAKE_HOST_APPLE AND repository_root MATCHES "^/private/(tmp|var)/")
+  string(REGEX REPLACE "^/private" "" short_root "${repository_root}")
+  target_compile_options(ffmpeg PRIVATE "-ffile-prefix-map=${short_root}=.")
+endif()
 
 if(DEFINED FFMPEG_OUTPUT_DIR)
   set_target_properties(ffmpeg PROPERTIES
@@ -145,3 +151,15 @@ target_link_libraries(ffmpeg PRIVATE
   m
   atomic
 )
+
+if(FFMPEG_THIN_LTO)
+  target_compile_options(ffmpeg PRIVATE -flto=thin)
+  target_link_options(ffmpeg PRIVATE -flto=thin)
+endif()
+
+if(FFMPEG_COMPACT_JNI)
+  set(exports "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+  set_property(TARGET ffmpeg APPEND PROPERTY LINK_DEPENDS "${exports}")
+  target_link_options(ffmpeg PRIVATE
+    "-Wl,--version-script=${exports}" "-Wl,--gc-sections" "-Wl,--icf=safe")
+endif()

@@ -1,0 +1,10 @@
+{
+  global:
+    JNI_OnLoad;
+    Java_com_haoxiqiang_ffmpeg_*;
+    ffmpeg_android_wrapper_version;
+    av*;
+    swr*;
+    sws*;
+  local: *;
+};

@@ -24,6 +24,7 @@ ABI_JOBS=1
 JOBS=
 export CACHE_KEEP=2
 EXPORT_STATIC=false
+export USE_CCACHE=false THIN_LTO=false COMPACT_JNI=false
 
 for argument in "$@"; do
   value=${argument#*=}
@@ -40,6 +41,9 @@ for argument in "$@"; do
   --jobs=N --abi-jobs=N         Total compile jobs and simultaneous ABIs (default 1 ABI)
   --cache-keep=N                Inactive configurations per stage and ABI (default 2)
   --export-static               Also publish static libraries for android or aar
+  --ccache                      Use ccache for FFmpeg C and JNI compilation
+  --thin-lto                    Experimental ThinLTO for Android or AAR builds
+  --compact-jni                 Limit exported symbols and fold identical sections
   --asm=auto|on|off             Static FFmpeg assembly (auto keeps safe defaults)
 HELP
     exit 0 ;;
@@ -51,6 +55,9 @@ HELP
     [[ $value =~ ^(0|[1-9][0-9]{0,2})$ ]] || fail "Invalid cache count: $value"
     CACHE_KEEP=$value ;;
   --export-static) EXPORT_STATIC=true ;;
+  --ccache) USE_CCACHE=true ;;
+  --thin-lto) THIN_LTO=true ;;
+  --compact-jni) COMPACT_JNI=true ;;
   --clean|--clean-all) CLEAN=$argument ;;
   --rebuild=ffmpeg|--rebuild=jni) REBUILD=$value ;;
   --asm=on|--asm=off|--asm=auto) ASM_MODE=$value ;;
@@ -169,6 +176,7 @@ else
   fi
 fi
 if [[ $BUILD_TARGET == shared || $BUILD_TARGET == static ]]; then
+  [[ $THIN_LTO == false && $COMPACT_JNI == false ]] || fail "Link optimizations require android or aar"
   [[ $REBUILD != jni ]] || fail "JNI requires android or aar"
 fi
 [[ $BUILD_TARGET != aar || $API_LEVEL -le 36 ]] || fail "AAR API exceeds compileSdk 36"

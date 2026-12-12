@@ -24,6 +24,9 @@ esac
 
 # A stripped binary can still embed configure paths and __FILE__ strings.
 for host_path in "${BASE_DIR:-}" "${ANDROID_NDK_HOME:-}" "${ANDROID_SDK_HOME:-}"; do
+  case "$host_path" in
+    /private/tmp/*|/private/var/*) host_path=${host_path#/private} ;;
+  esac
   if [[ $host_path == /* && $host_path != / ]] && grep -aFq -- "$host_path/" "$file"; then
     fail "embedded host path: $host_path"
   fi
