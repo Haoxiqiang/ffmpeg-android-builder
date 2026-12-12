@@ -27,6 +27,8 @@ class InstrumentationTests(unittest.TestCase):
 
     def test_drift_and_eos(self):
         metrics = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=100)
+        self.assertEqual(self.replay('regression', metrics)[0], 'FAIL')
+        metrics['saf_checks'] = 13
         self.assertEqual(self.replay('regression', metrics)[0], 'PASS')
         metrics['media3_clock_p95_ms'] = 101
         self.assertEqual(self.replay('regression', metrics)[0], 'FAIL')

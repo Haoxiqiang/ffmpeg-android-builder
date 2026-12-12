@@ -17,7 +17,7 @@ for abi in "${@:?Pass one or more built ABI names}"; do
   done
   grep -Fxq '#define CONFIG_SWRESAMPLE 1' "$tree/config.h"
   enabled=$(awk '$2 ~ /_(PROTOCOL|ENCODER)$/ && $3 == 1 {print $2}' "$flags" | LC_ALL=C sort)
-  [[ $enabled == $'CONFIG_AAC_ENCODER\nCONFIG_FILE_PROTOCOL\nCONFIG_PIPE_PROTOCOL' ]] || {
+  [[ $enabled == $'CONFIG_AAC_ENCODER\nCONFIG_FD_PROTOCOL\nCONFIG_FILE_PROTOCOL\nCONFIG_PIPE_PROTOCOL' ]] || {
     echo "Unexpected encoder or protocol selection for $abi: $enabled" >&2
     exit 1
   }

@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -37,6 +39,17 @@ JNI_OnLoad(JavaVM *vm, void *reserved) {
   java_vm = vm;
   av_log_set_callback(ffmpeg_android_log_callback);
   return JNI_VERSION_1_6;
+}
+
+// Os.fcntlInt is unavailable before API 30. EAGAIN lets libavformat poll
+// its interrupt callback while a document provider is waiting on a pipe.
+JNIEXPORT jint JNICALL
+Java_com_haoxiqiang_ffmpeg_FFmpeg_makeNonBlocking(JNIEnv *env, jclass clazz, jint fd) {
+  (void) env;
+  (void) clazz;
+  int flags = fcntl(fd, F_GETFL);
+  if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return errno;
+  return 0;
 }
 
 JNIEXPORT jstring JNICALL

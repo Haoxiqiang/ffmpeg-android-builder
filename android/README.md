@@ -32,6 +32,45 @@ This verifies both variants and writes them to `android/ffmpeg/build/repo/`.
 Use `com.haoxiqiang.ffmpeg:ffmpeg-android:0.1.0-local` for the combined AAR.
 Append an ABI classifier such as `:arm64-v8a` for one architecture.
 
+## Storage Access Framework
+
+Use `SafCommand` on a worker thread with one readable input and a new writable
+output from the system document picker. Keep both URI grants until it returns.
+The command requires one `-i` and an explicit output format.
+
+```java
+SafCommand command = new SafCommand(context, new String[] {
+    "-i", source.toString(), "-c", "copy", "-f", "mp4", destination.toString()
+});
+FFmpeg.Result result = command.execute();
+```
+
+The default opens provider descriptors directly. A failed direct write can
+leave a partial file. Never reuse the input document as the output, including
+through a different URI. Use trusted options and check the exit code. Provider
+errors may throw `IOException` or `SecurityException`.
+
+- For a pipe output, use a streaming muxer or fragmented MP4 with
+  `-movflags +frag_keyframe+empty_moov`.
+- For a non-seekable input that needs random access, choose `TEMPORARY` for input.
+- For ordinary MP4 on a pipe, or options that reopen the output such as
+  `+faststart`, choose `TEMPORARY` for output. This mode copies to the provider
+  only after successful conversion. The final copy is not atomic.
+
+```java
+SafCommand command = new SafCommand(context, new String[] {
+    "-i", source.toString(), "-c", "copy", "-movflags", "+faststart",
+    "-f", "mp4", destination.toString()
+}, SafCommand.Access.DIRECT, SafCommand.Access.TEMPORARY);
+```
+
+Temporary files use the app cache and are deleted on return. Each command runs
+once. Set log and progress callbacks before submission. Call `command.cancel()`
+from another thread to stop the operation. A queued command waits for the
+current session to leave the CLI lock before returning `FFmpeg.RESULT_CANCELLED`.
+Rebuild old minimum-profile binaries to include the fd protocol and the JNI
+helper for cancellable pipe I/O.
+
 ## Device regression
 
 Replace `x86_64` with your device ABI. Gradle builds the core and the Media3

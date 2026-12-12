@@ -51,6 +51,15 @@ public final class FFmpeg {
         return new Session(args, false);
     }
 
+    static native int makeNonBlocking(int fd);
+
+    static Object executionLock() {
+        if (Boolean.TRUE.equals(IN_CALLBACK.get())) {
+            throw new IllegalStateException("Cannot execute FFmpeg inside a callback");
+        }
+        return EXECUTION;
+    }
+
     private static native void prepareCommand();
     private static native void cancelCommand();
     private static native void registerLogCallback(LogCallback callback);
@@ -131,14 +140,12 @@ public final class FFmpeg {
         }
 
         private Result run(boolean capture) {
-            if (Boolean.TRUE.equals(IN_CALLBACK.get())) {
-                throw new IllegalStateException("Cannot execute FFmpeg inside a callback");
-            }
+            Object lock = executionLock();
             synchronized (STATE) {
                 checkNew();
                 started = true;
             }
-            synchronized (EXECUTION) {
+            synchronized (lock) {
                 try {
                     synchronized (STATE) {
                         if (cancelled) {
@@ -187,7 +194,7 @@ public final class FFmpeg {
         /** UTF-8 text, limited to the first 1 MiB of combined logs and output. */
         public final String output;
 
-        private Result(int exitCode, String output) {
+        Result(int exitCode, String output) {
             this.exitCode = exitCode;
             this.output = output == null ? "" : output;
         }

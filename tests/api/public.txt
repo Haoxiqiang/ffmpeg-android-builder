@@ -27,6 +27,20 @@ public final class com.haoxiqiang.ffmpeg.FFmpeg$Session {
   public void cancel();
   public com.haoxiqiang.ffmpeg.FFmpeg$Result execute();
 }
+public final class com.haoxiqiang.ffmpeg.SafCommand {
+  public com.haoxiqiang.ffmpeg.SafCommand(android.content.Context, java.lang.String[]);
+  public com.haoxiqiang.ffmpeg.SafCommand(android.content.Context, java.lang.String[], com.haoxiqiang.ffmpeg.SafCommand$Access, com.haoxiqiang.ffmpeg.SafCommand$Access);
+  public synchronized void setProgressCallback(com.haoxiqiang.ffmpeg.FFmpeg$ProgressCallback);
+  public synchronized void setLogCallback(com.haoxiqiang.ffmpeg.FFmpeg$LogCallback);
+  public void cancel();
+  public com.haoxiqiang.ffmpeg.FFmpeg$Result execute() throws java.io.IOException;
+}
+public final class com.haoxiqiang.ffmpeg.SafCommand$Access extends java.lang.Enum<com.haoxiqiang.ffmpeg.SafCommand$Access> {
+  public static final com.haoxiqiang.ffmpeg.SafCommand$Access DIRECT;
+  public static final com.haoxiqiang.ffmpeg.SafCommand$Access TEMPORARY;
+  public static com.haoxiqiang.ffmpeg.SafCommand$Access[] values();
+  public static com.haoxiqiang.ffmpeg.SafCommand$Access valueOf(java.lang.String);
+}
 
 # ffmpeg-media3
 public final class com.haoxiqiang.ffmpeg.media3.DecoderMode extends java.lang.Enum<com.haoxiqiang.ffmpeg.media3.DecoderMode> {

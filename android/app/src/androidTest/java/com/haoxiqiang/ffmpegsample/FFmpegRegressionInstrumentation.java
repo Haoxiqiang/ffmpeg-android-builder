@@ -37,9 +37,11 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         Bundle result = new Bundle();
-        if ("playback-matrix".equals(suite) || "jni-soak".equals(suite) || "playback-soak".equals(suite) || "playback-quick".equals(suite)) {
+        if ("saf".equals(suite) || "playback-matrix".equals(suite) || "jni-soak".equals(suite) || "playback-soak".equals(suite) || "playback-quick".equals(suite)) {
             try {
-                if ("playback-matrix".equals(suite)) {
+                if ("saf".equals(suite)) {
+                    SafRegression.run(getTargetContext(), copyAsset("video.mp4"), result);
+                } else if ("playback-matrix".equals(suite)) {
                     File manifest = copyAsset("manifest.json");
                     StringBuilder content = new StringBuilder();
                     try (BufferedReader input = new BufferedReader(new FileReader(manifest))) {
@@ -118,6 +120,13 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         try {
             File video = copyAsset("video.mp4");
             File audio = copyAsset("audio.m4a");
+            try {
+                SafRegression.run(getTargetContext(), video, result);
+            } catch (Exception | AssertionError | LinkageError error) {
+                android.util.Log.e("Regression", "SAF failed", error);
+                result.putString("saf", "FAIL " + error);
+                failures++;
+            }
             failures += runRemuxTest(result, video, null);
             failures += runRemuxTest(result, video, audio);
             try {
@@ -382,7 +391,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     }
 
     // Fixtures are tiny, so all top-level MP4 boxes have 32-bit sizes.
-    private static void verifyFaststart(File output) throws IOException {
+    static void verifyFaststart(File output) throws IOException {
         try (RandomAccessFile mp4 = new RandomAccessFile(output, "r")) {
             boolean foundMoov = false;
             while (mp4.getFilePointer() < mp4.length()) {
@@ -406,7 +415,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         }
     }
 
-    private static void verifyTracks(File output, boolean audio) throws IOException {
+    static void verifyTracks(File output, boolean audio) throws IOException {
         MediaExtractor extractor = new MediaExtractor();
         try {
             extractor.setDataSource(output.getPath());
