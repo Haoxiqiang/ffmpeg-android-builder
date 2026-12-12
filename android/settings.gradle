@@ -29,3 +29,6 @@ rootProject.name = "FFmpegAndroid"
 include ":ffmpeg"
 include ":app"
 include ":ffmpeg-media3"
+if (providers.gradleProperty("ffmpegKtx").getOrElse("false") == "true") {
+    include ":ffmpeg-ktx"
+}

@@ -75,6 +75,13 @@ jobs:
             -PffmpegAbis="${{ matrix.abis }}" -PffmpegProfile="${{ matrix.profile }}" \
             :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository \
             :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Publish optional Kotlin extensions and compile an independent app
+        if: matrix.profile == 'default'
+        run: |
+          ./android/gradlew -p android --no-daemon -PffmpegKtx=true -PffmpegPrebuilt=true \
+            -PffmpegProfile="$PROFILE" -PffmpegAbis="$ABIS" \
+            :ffmpeg-ktx:publishReleasePublicationToLocalReleaseRepository
+          ./android/gradlew -p tests/ktx-consumer --no-daemon -Papi="$MIN_API" -Pabis="$ABIS" verifyKtxApk
       - name: Verify public APIs, profile features and independent Maven consumption
         run: |
           cases=(--case package.api --case package.consumer)
@@ -102,9 +109,9 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: >-
-            python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API"
-            --device-api 35 --device-abi x86_64 --case device.regression --case device.benchmark
+          script: |
+            python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API" --device-api 35 --device-abi x86_64 --case device.regression --case device.benchmark
+            if [ "$PROFILE" = default ]; then ./tests/ktx-consumer/device.sh; fi
       - name: Preserve standalone benchmark log
         run: cp stats/verification/*/logs/device.benchmark.log benchmark.txt
       - uses: actions/upload-artifact@v4

@@ -1,0 +1,50 @@
+plugins {
+    id "com.android.library"
+    id "org.jetbrains.kotlin.android" version "2.1.0"
+    id "maven-publish"
+}
+
+group = "com.haoxiqiang.ffmpeg"
+version = rootProject.ffmpegSdkVersion
+
+kotlin {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+}
+
+android {
+    namespace "com.haoxiqiang.ffmpeg.ktx"
+    compileSdk 36
+    defaultConfig { minSdk rootProject.nativeApi }
+    publishing.singleVariant("release") { withSourcesJar() }
+}
+
+dependencies {
+    api project(":ffmpeg")
+    api "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0"
+}
+
+publishing {
+    repositories {
+        maven {
+            name = "localRelease"
+            url = rootProject.layout.projectDirectory.dir("ffmpeg/build/repo")
+        }
+    }
+    publications {
+        release(MavenPublication) {
+            artifactId = "ffmpeg-ktx"
+            afterEvaluate { from components.release }
+            pom {
+                name = "FFmpeg Kotlin extensions"
+                description = "Cancellable session and document commands with coroutine and Flow support."
+            }
+        }
+    }
+}
+
+tasks.withType(PublishToMavenRepository).configureEach {
+    dependsOn ":ffmpeg:publishReleasePublicationToLocalReleaseRepository"
+}
+tasks.withType(PublishToMavenLocal).configureEach {
+    dependsOn ":ffmpeg:publishReleasePublicationToMavenLocal"
+}

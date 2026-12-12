@@ -1,0 +1,37 @@
+plugins {
+    id "com.android.application" version "8.9.3"
+    id "org.jetbrains.kotlin.android" version "2.1.0"
+}
+
+kotlin {
+    compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
+}
+
+android {
+    namespace "consumer.ktx"
+    compileSdk 36
+    defaultConfig {
+        minSdk providers.gradleProperty("api").getOrElse("26").toInteger()
+        targetSdk 36
+    }
+    sourceSets.main.assets.srcDir("../../android/app/src/androidTest/assets")
+}
+
+apply from: "../../tools/release/version.gradle"
+
+dependencies {
+    implementation "com.haoxiqiang.ffmpeg:ffmpeg-ktx:${ffmpegSdkVersion}"
+}
+
+tasks.register("verifyKtxApk") {
+    dependsOn "assembleDebug"
+    doLast {
+        def abis = providers.gradleProperty("abis").getOrElse("arm64-v8a").split(",")
+        def expected = abis.collect { "lib/$it/libffmpeg.so".toString() }.sort()
+        File apk = layout.buildDirectory.file("outputs/apk/debug/ktx-consumer-debug.apk").get().asFile
+        new java.util.zip.ZipFile(apk).withCloseable { zip ->
+            def actual = zip.entries().findAll { it.name.endsWith(".so") }.collect { it.name }.sort()
+            if (actual != expected) throw new GradleException("Expected $expected but found $actual")
+        }
+    }
+}

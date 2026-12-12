@@ -32,6 +32,12 @@ This verifies both variants and writes them to `android/ffmpeg/build/repo/`.
 Use `com.haoxiqiang.ffmpeg:ffmpeg-android:0.1.0-local` for the combined AAR.
 Append an ABI classifier such as `:arm64-v8a` for one architecture.
 
+## Optional Kotlin extensions
+
+[ffmpeg-ktx](ffmpeg-ktx/README.md) adds `Session.await()`, `SafCommand.await()`
+and one-shot event flows. Enable it with `-PffmpegKtx=true` when publishing.
+Java-only consumers keep the same dependencies.
+
 ## Storage Access Framework
 
 Use `SafCommand` on a worker thread with one readable input and a new writable
