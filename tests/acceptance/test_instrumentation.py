@@ -25,14 +25,34 @@ class InstrumentationTests(unittest.TestCase):
         log = self.directory / 'logs' / (case + '.log')
         return run.execute('device.' + case, [sys.executable, '-c', f'print({status + lines!r})'], log)
 
+    def test_saf_api_gate(self):
+        fields = dict(saf_checks=13, saf='PASS', saf_stall='PASS', saf_media_store='UNAVAILABLE_API_29')
+        for api in (21, 26, 28, 29, 37):
+            header = f'Testing Android API {api} (arm64-v8a)\n'
+            for value in ('PASS', 'UNAVAILABLE_API_29'):
+                fields['saf_media_store'] = value
+                verdict, _, metrics = self.replay('saf', fields, header)
+                if (api >= 29) == (value == 'PASS'):
+                    self.assertEqual(verdict, 'PASS')
+                    self.assertEqual(metrics['saf_media_store_checked'], int(api >= 29))
+                else:
+                    self.assertEqual(verdict, 'FAIL')
+        fields['saf_media_store'] = 'PASS'
+        for key in fields:
+            partial = {k: v for k, v in fields.items() if k != key}
+            self.assertEqual(self.replay('saf', partial, header)[0], 'FAIL')
+        self.assertEqual(self.replay('saf', fields)[0], 'FAIL')
+
     def test_drift_and_eos(self):
-        metrics = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=100)
-        self.assertEqual(self.replay('regression', metrics)[0], 'FAIL')
+        header = 'Testing Android API 37 (arm64-v8a)\n'
+        metrics = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=100,
+                       saf='PASS', saf_stall='PASS', saf_media_store='PASS')
+        self.assertEqual(self.replay('regression', metrics, header)[0], 'FAIL')
         metrics['saf_checks'] = 13
-        self.assertEqual(self.replay('regression', metrics)[0], 'PASS')
+        self.assertEqual(self.replay('regression', metrics, header)[0], 'PASS')
         metrics['media3_clock_p95_ms'] = 101
-        self.assertEqual(self.replay('regression', metrics)[0], 'FAIL')
-        self.assertEqual(self.replay('regression', dict(media3_clock_p95_ms=25))[0], 'FAIL')
+        self.assertEqual(self.replay('regression', metrics, header)[0], 'FAIL')
+        self.assertEqual(self.replay('regression', dict(metrics, media3_clock_p95_ms=25, media3_final_pts_ms=19959), header)[0], 'FAIL')
 
     def test_surface_control_requires_all_windows(self):
         fields = dict(surface_frames=120, surface_fence_growth=0,

@@ -10,10 +10,22 @@
 | M2 Media3 | 生命周期、Seek、播放循环 | 2 小时播放、500 次 Seek、100 次重建，扩展样本矩阵 |
 | M3 性能 | 短测与 60 秒素材基准 | 同一真机重复比较 ASM、Compact JNI、ThinLTO，记录温度和可测功耗 |
 | M4 渲染 | GLES 可选，已通过模拟器像素检查和样本矩阵 | 分段测量后对比 CPU、GLES YUV、系统解码与软解回退 |
-| M5 SAF | ARM64 最小配置下 13 项检查通过，含直接与暂存管道取消 | API 37 系统 MediaStore 通过，待最低 API 和文档选择器验证 |
+| M5 SAF | ARM64 模拟器上 default API 21 和 cloak-remux-min API 26 均通过 13 项检查及复用 | API 37 系统 MediaStore 通过，待文档选择器授权验证 |
 | M6 体积 | [ARM64 链接和组件体积对照](performance.md#arm64-reference-run)已完成 | 默认和最小 Compact JNI 均通过四 ABI 独立 C 链接，三个裁剪子集通过 ARM64 模拟器专项验证 |
 | M7 Kotlin | 独立 Maven 消费应用已验证 await、Flow、取消及 SAF 资源释放 | 默认四 ABI 指定版本独立消费通过，待远程 CI |
 | M8 发布 | 候选包比对和指定设备门禁 | 同一发布归档通过模拟器及 ARM64 真机验收并校验摘要 |
+
+## 最低版本回归
+
+2026-12-12，ARM64 模拟器。两个版本均通过独立 SAF 验收，再次运行复用了相同输入的结果。
+
+| 配置 | 转换与裁剪 | 播放 |
+| --- | --- | --- |
+| default，API 21 | 通过 | FFmpeg 软解末帧 19,966 ms，切换系统解码器失败。该镜像的 OMX.google.h264.decoder 不支持样本的 High Profile |
+| cloak-remux-min，API 26，Compact JNI | 通过 | 时钟偏差 P95 为 28 ms，系统解码和错误注入后软解回退通过 |
+
+两台模拟器的系统提取器都没有列出 MKV 中的 HEVC 轨道。此时以固定样本的压缩数据摘要校验
+MP4 中的 10 帧。裁剪用例直接解码 5 帧，逐帧检查 0 至 400 ms 的时间戳。
 
 ## CPU 绘制与播放对照
 

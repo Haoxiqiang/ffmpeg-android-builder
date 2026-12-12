@@ -1,6 +1,7 @@
 package com.haoxiqiang.ffmpegsample;
 
 import android.content.Context;
+import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMetadataRetriever;
@@ -12,6 +13,7 @@ import com.haoxiqiang.ffmpeg.FFmpeg;
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -54,7 +56,22 @@ final class ConversionRegression {
         }
         File hevc = asset.copy("hevc.mkv");
         File copied = transcode(SampleMedia.aacArgs(hevc, file("hevc.mp4"), true), "video/hevc");
-        check(packets(hevc, "video/hevc").equals(packets(copied, "video/hevc")), "HEVC copy");
+        List<ByteBuffer> hevcPackets = packets(copied, "video/hevc");
+        List<ByteBuffer> source = packets(hevc, "video/hevc", true);
+        if (source.isEmpty()) {
+            // Some Matroska extractors omit HEVC. Hash the ten MP4 access units
+            // against hevc.mkv with each four-byte NAL length replaced by 00000001.
+            result.putString("hevc_reference", "fixture-sha256");
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            for (ByteBuffer packet : hevcPackets) digest.update(packet.duplicate());
+            String hash = String.format("%064x", new java.math.BigInteger(1, digest.digest()));
+            check(hevcPackets.size() == 10 && hash.equals(
+                    "edad961a1bf2523788a477fda7149c004dd5f31d63fff2e580748487d1398860"),
+                    "HEVC copy " + hevcPackets.size() + " " + hash);
+        } else {
+            result.putString("hevc_reference", "extractor");
+            check(source.equals(hevcPackets), "HEVC copy");
+        }
 
         File segment = asset.copy("clip0.ts");
         asset.copy("clip1.ts");
@@ -70,11 +87,9 @@ final class ConversionRegression {
                 "trim=start_type=pkt_index:start=0:end_type=pkt_index:end=5",
                 file("trim.mp4").getPath());
         check(original.subList(0, 5).equals(packets(trimmed, "video/avc")), "trim packet range");
+        verifyTrim(trimmed);
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
-            retriever.setDataSource(trimmed.getPath());
-            check(retriever.getFrameAtTime(400000, MediaMetadataRetriever.OPTION_CLOSEST) != null,
-                    "trim decode");
             File rotated = asset.copy("rotated.mp4");
             retriever.setDataSource(rotated.getPath());
             String rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
@@ -86,6 +101,53 @@ final class ConversionRegression {
                     && original.equals(packets(upright, "video/avc")), "display matrix removal");
         } finally {
             retriever.release();
+        }
+    }
+
+    // Some metadata retrievers report EOS for the final thumbnail. Decode the
+    // entire five-frame Baseline fixture and check each presentation timestamp.
+    private static void verifyTrim(File file) throws IOException {
+        MediaExtractor reader = new MediaExtractor();
+        MediaCodec decoder = null;
+        try {
+            reader.setDataSource(file.getPath());
+            reader.selectTrack(0);
+            decoder = MediaCodec.createDecoderByType("video/avc");
+            decoder.configure(reader.getTrackFormat(0), null, null, 0);
+            decoder.start();
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            boolean ended = false;
+            int frames = 0;
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            while (SystemClock.elapsedRealtime() < deadline) {
+                int input = ended ? -1 : decoder.dequeueInputBuffer(10000);
+                if (input >= 0) {
+                    if (reader.getSampleTrackIndex() < 0) {
+                        decoder.queueInputBuffer(input, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                        ended = true;
+                    } else {
+                        int size = reader.readSampleData(decoder.getInputBuffer(input), 0);
+                        check(size > 0, "Empty trim sample");
+                        decoder.queueInputBuffer(input, 0, size, reader.getSampleTime(), 0);
+                        reader.advance();
+                    }
+                }
+                int output = decoder.dequeueOutputBuffer(info, 10000);
+                if (output < 0) continue;
+                decoder.releaseOutputBuffer(output, false);
+                if (info.size > 0 && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                    check(info.presentationTimeUs == frames * 100000L, "Trim PTS " + info.presentationTimeUs);
+                    frames++;
+                }
+                if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                    check(frames == 5, "Decoded trim frames " + frames);
+                    return;
+                }
+            }
+            throw new AssertionError("Trim decode timeout");
+        } finally {
+            reader.release();
+            if (decoder != null) decoder.release();
         }
     }
 
@@ -131,24 +193,35 @@ final class ConversionRegression {
 
     // Compare compressed access units, independent of container headers and timestamps.
     private static List<ByteBuffer> packets(File file, String mime) throws IOException {
+        return packets(file, mime, false);
+    }
+
+    private static List<ByteBuffer> packets(File file, String mime, boolean allowMissingTrack)
+            throws IOException {
         MediaExtractor reader = new MediaExtractor();
         try {
             reader.setDataSource(file.getPath());
+            boolean selected = false;
             for (int i = 0; i < reader.getTrackCount(); i++) {
                 if (mime.equals(reader.getTrackFormat(i).getString(MediaFormat.KEY_MIME))) {
                     reader.selectTrack(i);
+                    selected = true;
                     break;
                 }
             }
+            if (!selected && allowMissingTrack) return java.util.Collections.emptyList();
+            check(selected, file + " missing " + mime + " track");
             List<ByteBuffer> samples = new ArrayList<>();
-            do {
-                ByteBuffer data = ByteBuffer.allocate(4096);
+            while (reader.getSampleTrackIndex() >= 0) {
+                ByteBuffer data = ByteBuffer.allocateDirect(4096);
                 int size = reader.readSampleData(data, 0);
-                check(size > 0, file + " invalid " + mime + " sample");
+                check(size > 0, file + " invalid " + mime + " sample " + samples.size() + ": " + size);
                 data.position(0);
                 data.limit(size);
                 samples.add(data);
-            } while (reader.advance());
+                if (!reader.advance()) break;
+            }
+            check(!samples.isEmpty(), file + " missing " + mime + " samples");
             return samples;
         } finally {
             reader.release();

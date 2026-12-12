@@ -40,6 +40,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | 套件 | 实际执行内容 |
 | --- | --- |
 | daily | 功能回归、播放短测和 JNI 短测，使用已有 APK |
+| saf | 单独验证文件和管道读写、取消、失败清理及 API 29 以上的 MediaStore |
 | surface | 独立检查 CPU 绘制时的同步文件增长，不启动播放器 |
 | static | ELF 校验器、构建参数、下载和缓存测试 |
 | smoke | Gradle 构建 SDK、发布到本地 Maven、生成两个 APK，运行 JNI、转换、播放回归 |
@@ -107,6 +108,22 @@ python3 tools/verify/run.py compare "$before" "$after"
 用例组合和阈值见 [suites.json](../tests/acceptance/suites.json) 和
 [thresholds.json](../tests/acceptance/thresholds.json)。替换素材后检查实际内容并更新
 [fixtures.json](../tests/acceptance/fixtures.json)。设备端同时检查源码样本与 APK 条目。
+
+## 最低版本 SAF 检查
+
+使用匹配的 SDK 和测试 APK。以下两条命令分别在对应的 ARM64 模拟器上执行。
+`--device-api` 限制设备实际版本，`--api` 指构建目标。两个版本分别归档。
+
+```bash
+python3 tools/verify/run.py run --suite saf --profile default --abi arm64-v8a --device-api 21 --serial "$SERIAL_21"
+python3 tools/verify/run.py run --suite saf --profile cloak-remux-min --abi arm64-v8a --device-api 26 --serial "$SERIAL_26"
+```
+
+检查 13 个步骤，覆盖文件和管道转封装、暂存、读写失败、权限拒绝、取消及后续恢复。
+`saf_stall=PASS` 表示直接和暂存两种模式都能取消停读的管道。
+API 29 以下要求 `saf_media_store=UNAVAILABLE_API_29`，报告中 `saf_media_store_checked=0`。
+API 29 起必须通过系统 MediaStore 的新建、写入、读取及清理。完整回归执行相同检查。
+私有测试 Provider 不覆盖系统文档选择器的授权与撤销。
 
 ## CPU 播放时文件描述符持续增长
 

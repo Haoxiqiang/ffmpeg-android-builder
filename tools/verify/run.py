@@ -131,6 +131,15 @@ def execute(case, command, log, deadline=None):
         rss = re.search(r'^INSTRUMENTATION_RESULT: peak_rss=(\d+) kB', text, re.M)
         if rss:
             metrics['peak_rss_kb'] = int(rss[1])
+        if case in ('device.saf', 'device.regression'):
+            api = re.findall(r'^Testing Android API (\d+) ', text, re.M)
+            if len(api) != 1:
+                return 'FAIL', 'Missing or ambiguous Android API', metrics
+            expected = 'PASS' if int(api[0]) >= 29 else 'UNAVAILABLE_API_29'
+            for field, value in [('saf', 'PASS'), ('saf_stall', 'PASS'), ('saf_media_store', expected)]:
+                if re.findall(rf'^INSTRUMENTATION_RESULT: {field}=(.*)$', text, re.M) != [value]:
+                    return 'FAIL', f'Missing or invalid {field} for API {api[0]}', metrics
+            metrics['saf_media_store_checked'] = int(expected == 'PASS')
         if case.startswith('device.benchmark'):
             samples = {}
             for name, values in re.findall(r'^INSTRUMENTATION_RESULT: (\w+_samples_\w+)=(.+)$', text, re.M):
@@ -252,7 +261,7 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
-    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {'device.ktx', 'device.playback-matrix', 'device.surface-cpu'}
+    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {'device.ktx', 'device.playback-matrix', 'device.surface-cpu', 'device.saf'}
     bounded = bool(cases) and set(cases) <= short_cases
     # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.
     budget = 240 if set(cases) <= PROFILE_CASES else DAILY_SECONDS

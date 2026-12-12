@@ -4,6 +4,7 @@
   "daily": ["@regression", "device.jni-quick"],
   "regression": ["device.regression", "device.playback-quick"],
   "soak": ["device.jni-soak", "device.playback-soak"],
+  "saf": ["device.saf"],
   "surface": ["device.surface-cpu"],
   "matrix": ["device.playback-matrix"],
   "benchmark": ["device.benchmark", "device.benchmark-long"],

@@ -3,6 +3,7 @@
   "device.profile-audio-transcode": {},
   "device.profile-player": {"max": {"media3_clock_p95_ms": 100}, "min": {"media3_final_pts_ms": 19960}},
   "device.surface-cpu": {"min": {"surface_frames": 120, "surface_fences_0": 0, "surface_fences_40": 0, "surface_fences_80": 0, "surface_fences_120": 0}, "max": {"surface_fence_growth": 19}},
+  "device.saf": {"min": {"saf_checks": 13}},
   "device.ktx": {},
   "device.playback-matrix": {"min": {"media3_clips": 1}},
   "device.regression": {"max": {"media3_clock_p95_ms": 100}, "min": {"media3_final_pts_ms": 19960, "saf_checks": 13}},

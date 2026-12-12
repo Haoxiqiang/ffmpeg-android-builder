@@ -81,7 +81,17 @@ final class Media3Regression implements AnalyticsListener {
             })) return;
             SystemClock.sleep(40);
         } while (SystemClock.elapsedRealtime() < deadline);
-        throw new AssertionError(step + " timed out: " + video + "/" + audio + ", PTS " + lastPtsMs);
+        String state = main(() -> {
+            ExoPlayer p = screen.getPlayer();
+            if (p == null) return "no player";
+            DecoderCounters v = p.getVideoDecoderCounters();
+            DecoderCounters a = p.getAudioDecoderCounters();
+            return screen.videoDecoderName() + " state=" + p.getPlaybackState()
+                    + " playing=" + p.isPlaying() + " position=" + p.getCurrentPosition()
+                    + " video=" + (v == null ? -1 : v.renderedOutputBufferCount)
+                    + " audio=" + (a == null ? -1 : a.renderedOutputBufferCount);
+        });
+        throw new AssertionError(step + " timed out: " + state + ", PTS " + lastPtsMs);
     }
 
     private static void check(boolean value, String message) {
