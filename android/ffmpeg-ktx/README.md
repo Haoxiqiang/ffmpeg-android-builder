@@ -45,8 +45,10 @@ after the active session exits. Use a fresh command for each retry.
 
 ```bash
 ./android/gradlew -p tests/ktx-consumer -Papi=26 -Pabis=arm64-v8a verifyKtxApk
-ANDROID_SERIAL=emulator-5554 ./tests/ktx-consumer/device.sh
+python3 tools/verify/run.py run --suite ktx --profile cloak-remux-min --abi arm64-v8a --serial emulator-5554
 ```
 
-Match the published ABI list and minimum API. The test application consumes
+Match the published ABI list and minimum API. For a versioned publication,
+pass the same `-PffmpegSdkVersion` to both Gradle commands. The consumer
+checks the resolved versions of the core and extension before device testing. The test application consumes
 only the Maven extension and exercises both Java and Kotlin callers.

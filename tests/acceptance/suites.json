@@ -1,11 +1,13 @@
 {
   "static": ["static.elf", "static.shell"],
   "smoke": ["build.sdk", "device.regression"],
+  "daily": ["@regression", "device.jni-quick"],
   "regression": ["device.regression", "device.playback-quick"],
   "soak": ["device.jni-soak", "device.playback-soak"],
   "matrix": ["device.playback-matrix"],
   "benchmark": ["device.benchmark", "device.benchmark-long"],
-  "package": ["package.api", "package.min", "package.headers", "package.consumer"],
+  "ktx": ["device.ktx"],
+  "package": ["package.api", "package.native", "package.min", "package.headers", "package.consumer"],
   "full": ["@static", "build.sdk", "@package", "@regression", "@soak", "@benchmark"],
   "release": ["release.candidate", "@regression", "@soak", "@benchmark"]
 }

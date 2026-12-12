@@ -41,7 +41,7 @@ jobs:
           ./android/gradlew -p android -PffmpegSdkVersion="$SDK_VERSION" \
             -PffmpegNdkHome="$ANDROID_HOME/ndk/$NDK_VERSION" -PffmpegAbis="$ABIS" \
             -PffmpegProfile=default prepareSdkRelease
-          python3 tools/verify/run.py run --case package.api
+          python3 tools/verify/run.py run --case package.api --case package.native
       - name: Consume the exported Maven repository
         run: |
           repo="$RUNNER_TEMP/maven"

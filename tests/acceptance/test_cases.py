@@ -114,6 +114,25 @@ class DeviceCases(unittest.TestCase):
         with self.assertRaises(cases.Blocked):
             self.snapshot()
 
+    def test_ktx_uses_independent_apk_and_fixture(self):
+        apk = Path('tests/ktx-consumer/build/outputs/apk/debug/ktx-consumer-debug.apk')
+        apk.parent.mkdir(parents=True)
+        write('tests/ktx-consumer/device.sh', b'device')
+        fixture = 'android/app/src/androidTest/assets/video.mp4'
+        digest = cases.sha(write(fixture, b'video'))
+        write('tests/acceptance/fixtures.json', json.dumps({fixture: digest}).encode())
+        for core, clip in [(b'old', b'video'), (self.abi.encode(), b'edited'), (self.abi.encode(), b'video')]:
+            with ZipFile(apk, 'w') as out:
+                out.writestr(f'lib/{self.abi}/libffmpeg.so', core)
+                out.writestr('assets/video.mp4', clip)
+            if core == b'old' or clip == b'edited':
+                with self.assertRaises(cases.Blocked):
+                    cases.inputs('device.ktx', self.opts)
+            else:
+                snap = cases.inputs('device.ktx', self.opts)
+                self.assertIn(str(apk), snap['files'])
+                self.assertNotIn(cases.APKS[0], snap['files'])
+
     def test_page_size_fallback(self):
         self.getconf = False
         self.assertEqual(self.snapshot()['device']['page_size'], '4096')

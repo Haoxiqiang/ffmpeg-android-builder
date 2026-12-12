@@ -159,6 +159,20 @@ def inputs(case, opts):
             key = abi + '/libffmpeg.so'
             if libraries(split, 'jni/', [key])[key] != expected[key]:
                 raise Blocked(f'Split AAR differs from {abi} native output')
+    elif case == 'package.native':
+        cmd = ['python3', 'tests/native-consumer/check.py', *abis]
+        files.extend(['tests/native-consumer/consumer.c', 'tools/verify/elf.sh',
+                      'java/com/haoxiqiang/ffmpeg/FFmpeg.java'])
+        for abi in abis:
+            install = f'build/ffmpeg-static/{abi}'
+            tree(install + '/include')
+            files.extend([install + '/.inputs', install + '/.checksums'])
+            manifest = f'output/android/{abi}/manifest.json'
+            files.append(manifest)
+            ndk = Path(json.loads(Path(manifest).read_text())['ndk'])
+            files.append(str(ndk / 'source.properties'))
+            tools, = (ndk / 'toolchains/llvm/prebuilt').glob('*/bin')
+            files.extend(str(tools / tool) for tool in ('clang', 'llvm-nm', 'llvm-readelf'))
     elif case == 'package.consumer':
         cmd = ['./android/gradlew', '--no-daemon', '-p', 'tests/media3-consumer',
                f'-Papi={api}', '-Pabis=' + ','.join(abis), 'verifyPlaybackApk']
@@ -189,6 +203,21 @@ def inputs(case, opts):
         directory = Path(os.environ['FFMPEG_RELEASE_DIR'])
         files.append(str(directory / 'SHA256SUMS'))
         data['candidate'] = sha(directory / 'SHA256SUMS')
+    elif case == 'device.ktx':
+        info = data['device'] = device(opts)
+        abi = info['abi']
+        data['native'] = [native(abi, opts)]
+        path = 'tests/ktx-consumer/build/outputs/apk/debug/ktx-consumer-debug.apk'
+        fixture = 'android/app/src/androidTest/assets/video.mp4'
+        expected = json.loads(Path('tests/acceptance/fixtures.json').read_text())[fixture]
+        with zipfile.ZipFile(path) as apk:
+            if hashlib.sha256(apk.read(f'lib/{abi}/libffmpeg.so')).hexdigest() != data['native'][0]['sha256']:
+                raise Blocked('Kotlin APK contains a different core library')
+            if sha(fixture) != expected or hashlib.sha256(apk.read('assets/video.mp4')).hexdigest() != expected:
+                raise Blocked('Kotlin APK fixture mismatch')
+        files.extend([path, fixture])
+        data['thresholds'] = json.loads(Path('tests/acceptance/thresholds.json').read_text())[case]
+        cmd = ['./tests/ktx-consumer/device.sh']
     elif case.startswith('device.'):
         data['thresholds'] = json.loads(Path('tests/acceptance/thresholds.json').read_text())[case]
         info = data['device'] = device(opts)

@@ -93,6 +93,24 @@ class RunnerTests(unittest.TestCase):
             execute.assert_not_called()
         self.assertEqual([r['status'] for r in failed['results']], ['BLOCKED', 'BLOCKED'])
 
+    def test_daily_shares_deadline_and_reuses_only_identical_checks(self):
+        with patch.object(runner, 'execute', return_value=('PASS', '', {})) as execute:
+            first = self.invoke('run', '--suite', 'daily')
+            self.assertEqual([r['id'] for r in first['results']],
+                             ['device.regression', 'device.playback-quick', 'device.jni-quick'])
+            deadlines = {call.args[3] for call in execute.call_args_list}
+            self.assertEqual(len(deadlines), 1)
+            self.assertLessEqual(deadlines.pop() - runner.time.monotonic(), 600)
+            again = self.invoke('run', '--suite', 'daily')
+            self.assertTrue(all(r['reused'] for r in again['results']))
+            self.assertEqual(execute.call_count, 3)
+
+    def test_daily_exhaustion_does_not_start_more_work(self):
+        with patch.object(runner, 'DAILY_SECONDS', 0), patch.object(runner, 'execute') as execute:
+            report = self.invoke('run', '--suite', 'daily', exit_code=1)
+            execute.assert_not_called()
+            self.assertTrue(all(r['status'] == 'BLOCKED' for r in report['results']))
+
     def test_benchmark_and_soak_always_execute(self):
         args = ('run', '--case', 'device.benchmark', '--case', 'device.jni-soak',
                 '--case', 'device.playback-soak')

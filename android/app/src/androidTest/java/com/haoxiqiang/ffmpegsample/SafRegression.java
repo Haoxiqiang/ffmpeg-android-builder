@@ -1,7 +1,16 @@
 package com.haoxiqiang.ffmpegsample;
 
+import android.annotation.TargetApi;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.FileUtils;
+import android.provider.MediaStore;
 
 import com.haoxiqiang.ffmpeg.FFmpeg;
 import com.haoxiqiang.ffmpeg.SafCommand;
@@ -10,11 +19,14 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
@@ -125,6 +137,13 @@ final class SafRegression {
                 check(source.length() == bytes, "Rejected command truncated its input");
             }
             result.putInt("saf_checks", 13);
+            if (Build.VERSION.SDK_INT >= 29) {
+                result.putString("saf_media_store", "FAIL");
+                mediaStore(context, video);
+                result.putString("saf_media_store", "PASS");
+            } else {
+                result.putString("saf_media_store", "UNAVAILABLE_API_29");
+            }
         } finally {
             try {
                 FixtureProvider.awaitPipes();
@@ -136,6 +155,54 @@ final class SafRegression {
             }
         }
         result.putString("saf", "PASS");
+    }
+
+    @TargetApi(29)
+    private static Uri pendingVideo(ContentResolver resolver, String name) throws IOException {
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = resolver.insert(MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                values);
+        if (uri == null) throw new IOException("Cannot insert pending video " + name);
+        return uri;
+    }
+
+    @TargetApi(29)
+    private static void mediaStore(Context context, File video) throws IOException {
+        ContentResolver resolver = context.getContentResolver();
+        String prefix = "ffmpeg-saf-test-" + UUID.randomUUID();
+        Uri input = pendingVideo(resolver, prefix + "-input.mp4");
+        try {
+            try (FileInputStream source = new FileInputStream(video);
+                 OutputStream destination = resolver.openOutputStream(input, "wt")) {
+                check(destination != null, "Missing MediaStore input stream");
+                check(FileUtils.copy(source, destination) == video.length(), "Short MediaStore input");
+            }
+            Uri output = pendingVideo(resolver, prefix + "-output.mp4");
+            try {
+                FFmpeg.Result remux = new SafCommand(context,
+                        args(input.toString(), output.toString(), null)).execute();
+                check(remux.exitCode == 0, "MediaStore remux failed: " + remux.output);
+                MediaExtractor extractor = new MediaExtractor();
+                try {
+                    extractor.setDataSource(context, output, null);
+                    check(extractor.getTrackCount() == 1, "Unexpected MediaStore track count");
+                    check("video/avc".equals(extractor.getTrackFormat(0).getString(MediaFormat.KEY_MIME)),
+                            "Unexpected MediaStore video codec");
+                    extractor.selectTrack(0);
+                    check(extractor.readSampleData(ByteBuffer.allocate(4096), 0) > 0,
+                            "Empty MediaStore video track");
+                } finally {
+                    extractor.release();
+                }
+            } finally {
+                check(resolver.delete(output, null, null) == 1, "Cannot remove pending output");
+            }
+        } finally {
+            check(resolver.delete(input, null, null) == 1, "Cannot remove pending input");
+        }
     }
 
     private static void cancelStall(Context context, String target, SafCommand.Access input)

@@ -18,7 +18,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test acceptance runner
-        run: python3 -m unittest discover -s tests/acceptance
+        run: |
+          python3 -m unittest discover -s tests/acceptance
+          python3 -m unittest discover -s tests/native-consumer
       - name: Verify shell and ELF checks
         run: python3 tools/verify/run.py run --case static.elf --case static.shell
       - uses: actions/upload-artifact@v4
@@ -78,13 +80,16 @@ jobs:
       - name: Publish optional Kotlin extensions and compile an independent app
         if: matrix.profile == 'default'
         run: |
+          version=0.1.0-rc.1
           ./android/gradlew -p android --no-daemon -PffmpegKtx=true -PffmpegPrebuilt=true \
+            -PffmpegSdkVersion="$version" \
             -PffmpegProfile="$PROFILE" -PffmpegAbis="$ABIS" \
             :ffmpeg-ktx:publishReleasePublicationToLocalReleaseRepository
-          ./android/gradlew -p tests/ktx-consumer --no-daemon -Papi="$MIN_API" -Pabis="$ABIS" verifyKtxApk
+          ./android/gradlew -p tests/ktx-consumer --no-daemon -PffmpegSdkVersion="$version" \
+            -Papi="$MIN_API" -Pabis="$ABIS" verifyKtxApk
       - name: Verify public APIs, profile features and independent Maven consumption
         run: |
-          cases=(--case package.api --case package.consumer)
+          cases=(--case package.api --case package.native --case package.consumer)
           if [[ "$PROFILE" == cloak-remux-min ]]; then
             cases+=(--case package.min --case package.headers)
           fi
@@ -111,7 +116,7 @@ jobs:
           arch: x86_64
           script: |
             python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API" --device-api 35 --device-abi x86_64 --case device.regression --case device.benchmark
-            if [ "$PROFILE" = default ]; then ./tests/ktx-consumer/device.sh; fi
+            if [ "$PROFILE" = default ]; then python3 tools/verify/run.py run --suite ktx --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API"; fi
       - name: Preserve standalone benchmark log
         run: cp stats/verification/*/logs/device.benchmark.log benchmark.txt
       - uses: actions/upload-artifact@v4
@@ -129,9 +134,9 @@ jobs:
           avd-name: minimum-api-${{ matrix.min_api }}
           api-level: ${{ matrix.min_api }}
           arch: ${{ matrix.min_arch }}
-          script: >-
-            python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API"
-            --device-api "$MIN_API" --device-abi "${{ matrix.min_arch }}" --case device.regression
+          script: |
+            python3 tools/verify/run.py run --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API" --device-api "$MIN_API" --device-abi "${{ matrix.min_arch }}" --case device.regression
+            if [ "$PROFILE" = default ]; then python3 tools/verify/run.py run --suite ktx --profile "$PROFILE" --abi "$ABIS" --api "$MIN_API"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

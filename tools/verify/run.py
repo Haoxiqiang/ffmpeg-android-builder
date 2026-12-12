@@ -23,6 +23,7 @@ from compare import compare
 
 STORE = Path(os.environ.get('FFMPEG_VERIFY_HOME', '~/.cache/ffmpeg-android-builder/verification')).expanduser().resolve()
 LOCAL = ROOT / 'stats/verification'
+DAILY_SECONDS = 540  # Reserve one minute for cleanup and report publication.
 INVALID = (OSError, ValueError, TypeError, KeyError, zipfile.BadZipFile)
 
 
@@ -66,9 +67,13 @@ def previous(case, key):
     return None
 
 
-def execute(case, command, log):
+def execute(case, command, log, deadline=None):
     timeout = {'build.sdk': 7200, 'device.jni-soak': 5400,
                'device.playback-soak': 10800}.get(case, 1200)
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(command, 0)
     with log.open('w') as output:
         proc = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
                                 start_new_session=True)
@@ -78,6 +83,13 @@ def execute(case, command, log):
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.wait()
+            if deadline is not None and os.environ.get('ANDROID_SERIAL'):
+                # Killing adb alone leaves instrumentation running on the device.
+                try:
+                    subprocess.run(['adb', 'shell', 'am', 'force-stop', 'com.haoxiqiang.ffmpegsample'],
+                                   timeout=10, stdout=output, stderr=subprocess.STDOUT)
+                except (OSError, subprocess.TimeoutExpired):
+                    print('Could not stop sample on device', file=output)
             raise
     text = log.read_text(errors='replace')
     metrics = {k: float(v) for k, v in re.findall(
@@ -122,12 +134,14 @@ def execute(case, command, log):
     return 'PASS', '', metrics
 
 
-def perform(case, opts, data, folder, force):
+def perform(case, opts, data, folder, force, deadline=None):
     start = time.monotonic()
     row = dict(id=case, status='BLOCKED', reason='', reused=False, fingerprint='',
                metrics={}, log=f'logs/{case}.log', duration_s=0)
     log = folder / row['log'] if folder else None
     try:
+        if deadline is not None and time.monotonic() >= deadline:
+            raise Blocked('Daily time budget exhausted')
         snap = inputs(case, opts)
         key = row['fingerprint'] = fingerprint(snap)
         if 'device' in snap:
@@ -155,7 +169,7 @@ def perform(case, opts, data, folder, force):
             # A failed or interrupted retest invalidates any earlier green result.
             save(STORE / 'index' / key, {'pending': folder.name})
             print(f'RUN {case}', flush=True)
-            status, reason, metrics = execute(case, snap['command'], log)
+            status, reason, metrics = execute(case, snap['command'], log, deadline)
             row.update(status=status, reason=reason, metrics=metrics)
             if status == 'PASS' and case == 'device.playback-matrix':
                 if metrics['media3_clips'] != len(snap['matrix']['clips']):
@@ -201,13 +215,14 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
+    deadline = time.monotonic() + DAILY_SECONDS if opts['suite'] == 'daily' and not planning else None
     build_failed = False
     for case in cases:
         if build_failed:
             row = dict(id=case, status='BLOCKED', reason='Prerequisite failed', reused=False,
                        metrics={}, log='', duration_s=0, fingerprint='')
         else:
-            row = perform(case, opts, data, folder, force)
+            row = perform(case, opts, data, folder, force, deadline)
         print(row['status'], case, 'reused' if row['reused'] else row['reason'], flush=True)
         data['results'].append(row)
         if not folder:

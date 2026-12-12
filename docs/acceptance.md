@@ -6,17 +6,37 @@
 
 ```bash
 python3 -B -m unittest discover -s tests/acceptance
-python3 tools/verify/run.py plan --suite full
+python3 -B -m unittest discover -s tests/native-consumer
+python3 tools/verify/run.py plan --suite daily --serial emulator-5554
 python3 tools/verify/run.py run --suite static
 python3 tools/verify/run.py run --suite smoke --abi arm64-v8a --serial emulator-5554
-python3 tools/verify/run.py run --suite regression --abi arm64-v8a --serial emulator-5554
+python3 tools/verify/run.py run --suite daily --abi arm64-v8a --serial emulator-5554
 ```
+
+## 日常验收控制在 10 分钟内
+
+已有匹配的 APK 时先跑 `daily`。首次构建单独执行，构建耗时不计入设备测试。
+默认 CPU 渲染。测试 GLES 时追加 `--renderer gles`。两条路径分别验收。
+
+| 任务 | 单独运行的参数 | 通过条件 |
+| --- | --- | --- |
+| 功能回归 | `--case device.regression` | 转换、SAF、播放、切换和回退通过 |
+| 播放短测 | `--case device.playback-quick` | 两次重建、四次 Seek、连续播放 30 秒，时钟偏差 P95 ≤ 100 ms |
+| JNI 短测 | `--case device.jni-quick` | 100 条混合命令、运行中和排队取消各 10 次、3 组采样 |
+
+`--suite daily` 共用 9 分钟执行预算，预留约 1 分钟清理和归档。超时终止当前用例，
+未启动的用例标记为 BLOCKED。输入一致时仅复用通过的功能用例。
+短测不能生成 JNI 长稳基线，也不能替代发布前的两小时长稳和性能复测。
+
+## 套件
 
 | 套件 | 实际执行内容 |
 | --- | --- |
+| daily | 功能回归、播放短测和 JNI 短测，使用已有 APK |
 | static | ELF 校验器、构建参数、下载和缓存测试 |
 | smoke | Gradle 构建 SDK、发布到本地 Maven、生成两个 APK，运行 JNI、转换、播放回归 |
-| package | API 基线、独立 Maven 消费工程，最小配置另查组件和头文件 |
+| package | API 基线、NDK C 链接、独立 Maven 消费工程，最小配置另查组件和头文件 |
+| ktx | 校验独立 Kotlin 消费 APK 的核心库和样本，在设备上验证协程和取消 |
 | regression | 已构建 APK 的功能回归和 30 秒播放循环，含两次播放器重建和四次 Seek |
 | soak | JNI 混合命令与取消，播放器和 Surface 重建、500 次 Seek、连续播放两小时 |
 | benchmark | 短素材和循环至约 60 秒的转封装、Opus 转 AAC |
@@ -27,6 +47,25 @@ python3 tools/verify/run.py run --suite regression --abi arm64-v8a --serial emul
 `--api` 指构建目标，`--device-api` 和 `--device-abi` 限制实际运行环境。
 `package` 和设备套件直接使用已有产物，切换 Profile 后先构建相应 APK。
 `plan` 只检查当前磁盘和连接设备，构建前缺少产物时会显示 BLOCKED。
+
+### 单独验证消费工程
+
+`package.native` 需要对应 ABI 的 NDK、原生库、安装头文件及校验清单。它编译并链接
+[独立 C 消费工程](../tests/native-consumer/consumer.c)，检查七个 FFmpeg 库的代表性符号、
+Java 声明的 JNI 方法和 Compact JNI 的导出边界。它不会在 Android 上执行 C 代码。
+
+`ktx` 复用[独立 Kotlin 工程](../android/ffmpeg-ktx/README.md)的 APK。
+CI 对核心库和 Kotlin 扩展指定同一个版本，在默认配置下验证 API 35 和最低 API。
+测试设备、APK、原生库、样本或规则变化时会重新执行。
+
+```bash
+python3 tools/verify/run.py run --case package.native
+python3 tools/verify/run.py run --suite ktx --serial "$ANDROID_SERIAL"
+```
+
+功能回归在 API 29 及以上还会向系统 MediaStore 写入两条仅本应用可见的待发布视频，
+转封装后回读轨道和首个样本，最后删除两条记录。旧版系统标记为 `UNAVAILABLE_API_29`，
+其余 13 项本地提供方检查照常运行。
 
 ## 继续上次任务
 

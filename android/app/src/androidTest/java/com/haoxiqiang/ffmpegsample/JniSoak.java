@@ -31,7 +31,7 @@ final class JniSoak {
         this.audio = audio;
     }
 
-    void run(Bundle result) throws Exception {
+    void run(Bundle result, boolean quick) throws Exception {
         String[] aac = SampleMedia.opusArgs(runner.getTargetContext(), false);
         Bundle checks = new Bundle();
         ConversionRegression conversions = new ConversionRegression(runner.getTargetContext(), checks);
@@ -44,7 +44,7 @@ final class JniSoak {
             truncated.write(header);
         }
         sample(0, 0);
-        for (int batch = 1; batch <= 20; batch++) {
+        for (int batch = 1; batch <= (quick ? 2 : 20); batch++) {
             long maxCancel = 0;
             for (int i = 0; i < 5; i++) {
                 int round = (batch - 1) * 5 + i + 1;

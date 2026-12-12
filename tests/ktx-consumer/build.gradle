@@ -26,6 +26,13 @@ dependencies {
 tasks.register("verifyKtxApk") {
     dependsOn "assembleDebug"
     doLast {
+        def versions = configurations.debugRuntimeClasspath.incoming.resolutionResult.allComponents
+            .collect { it.moduleVersion }
+            .findAll { it?.group == "com.haoxiqiang.ffmpeg" }
+            .collectEntries { [(it.name): it.version] }
+        def required = ["ffmpeg-ktx": ffmpegSdkVersion, "ffmpeg-android": ffmpegSdkVersion]
+        if (versions != required) throw new GradleException("Expected $required but resolved $versions")
+        println "Verified Kotlin consumer dependencies: $versions"
         def abis = providers.gradleProperty("abis").getOrElse("arm64-v8a").split(",")
         def expected = abis.collect { "lib/$it/libffmpeg.so".toString() }.sort()
         File apk = layout.buildDirectory.file("outputs/apk/debug/ktx-consumer-debug.apk").get().asFile

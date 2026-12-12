@@ -38,10 +38,11 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         Bundle result = new Bundle();
-        if (!benchmark && !"benchmark-long".equals(suite) && !"jni-soak".equals(suite)) {
+        boolean jni = "jni-soak".equals(suite) || "jni-quick".equals(suite);
+        if (!benchmark && !"benchmark-long".equals(suite) && !jni) {
             result.putString("media3_renderer", useGl ? "gles" : "cpu");
         }
-        if ("saf".equals(suite) || "playback-matrix".equals(suite) || "jni-soak".equals(suite) || "playback-soak".equals(suite) || "playback-quick".equals(suite)) {
+        if ("saf".equals(suite) || "playback-matrix".equals(suite) || jni || "playback-soak".equals(suite) || "playback-quick".equals(suite)) {
             try {
                 if ("saf".equals(suite)) {
                     SafRegression.run(getTargetContext(), copyAsset("video.mp4"), result);
@@ -69,8 +70,8 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                         result.putInt("media3_clips", i + 1);
                     }
                     if (errors > 0) throw new AssertionError(errors + " playback failures");
-                } else if ("jni-soak".equals(suite)) {
-                    new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a")).run(result);
+                } else if (jni) {
+                    new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a")).run(result, "jni-quick".equals(suite));
                 } else {
                     new Media3Regression(this, useGl).soak(result, "playback-quick".equals(suite));
                 }

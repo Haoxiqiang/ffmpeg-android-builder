@@ -9,7 +9,7 @@ case "$renderer" in
   *) echo "Unknown renderer: $renderer" >&2; exit 2 ;;
 esac
 case "$suite" in
-  regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix) ;;
+  regression|benchmark|benchmark-long|jni-quick|jni-soak|playback-soak|playback-quick|playback-matrix) ;;
   *) echo "Unknown device suite: $suite" >&2; exit 2 ;;
 esac
 if [[ $# == 2 || $# == 3 || $# == 4 ]]; then
@@ -21,7 +21,7 @@ if [[ $# == 2 || $# == 3 || $# == 4 ]]; then
     exit 1
   fi
 elif [[ $# != 0 ]]; then
-  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix [cpu|gles]]]" >&2
+  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-quick|jni-soak|playback-soak|playback-quick|playback-matrix [cpu|gles]]]" >&2
   exit 2
 fi
 cd "$(dirname "$0")/../../android/app/build/outputs/apk"

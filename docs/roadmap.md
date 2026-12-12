@@ -1,7 +1,7 @@
 # Android SDK 优化进度
 
-恢复任务先看[验收指南](acceptance.md)，运行 `python3 tools/verify/run.py plan --suite full`。
-同一时刻只在指定设备上运行一项测试。真实性能对照期间避免并行编译。
+恢复任务先看[验收指南](acceptance.md)，运行 `python3 tools/verify/run.py plan --suite daily`。
+日常优先完成 10 分钟内的任务，发布前单独执行长稳和性能复测。同一时刻只在指定设备上运行一项测试。真实性能对照期间避免并行编译。
 
 | 阶段 | 当前工作 | 通过条件 |
 | --- | --- | --- |
@@ -10,9 +10,9 @@
 | M2 Media3 | 生命周期、Seek、播放循环 | 2 小时播放、500 次 Seek、100 次重建，扩展样本矩阵 |
 | M3 性能 | 短测与 60 秒素材基准 | 同一真机重复比较 ASM、Compact JNI、ThinLTO，记录温度和可测功耗 |
 | M4 渲染 | GLES 可选，已通过模拟器像素检查和样本矩阵 | 分段测量后对比 CPU、GLES YUV、系统解码与软解回退 |
-| M5 SAF | ARM64 最小配置下 13 项检查通过，含直接与暂存管道取消 | 补最低 API 和真实文档提供方验证 |
-| M6 体积 | [ARM64 链接和组件体积对照](performance.md#arm64-reference-run)已完成 | 链接 Map、裁剪配置、全部支持 ABI 和 Native 消费验证 |
-| M7 Kotlin | 独立 Maven 消费应用已验证 await、Flow、取消及 SAF 资源释放 | 复核默认配置 CI 和发布版本兼容性 |
+| M5 SAF | ARM64 最小配置下 13 项检查通过，含直接与暂存管道取消 | API 37 系统 MediaStore 通过，待最低 API 和文档选择器验证 |
+| M6 体积 | [ARM64 链接和组件体积对照](performance.md#arm64-reference-run)已完成 | 默认和最小 Compact JNI 均通过四 ABI 独立 C 链接，裁剪子集待业务验证 |
+| M7 Kotlin | 独立 Maven 消费应用已验证 await、Flow、取消及 SAF 资源释放 | 默认四 ABI 指定版本独立消费通过，待远程 CI |
 | M8 发布 | 候选包比对和指定设备门禁 | 同一发布归档通过模拟器及 ARM64 真机验收并校验摘要 |
 
 ## API 37 播放排查
