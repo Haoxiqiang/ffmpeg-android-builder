@@ -41,6 +41,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | --- | --- |
 | daily | 功能回归、播放短测和 JNI 短测，使用已有 APK |
 | saf | 单独验证文件和管道读写、取消、失败清理及 API 29 以上的 MediaStore |
+| picker | 在专用 AOSP 模拟器上操作系统文档选择器，验证授权、转封装和释放 |
 | surface | 独立检查 CPU 绘制时的同步文件增长，不启动播放器 |
 | static | ELF 校验器、构建参数、下载和缓存测试 |
 | smoke | Gradle 构建 SDK、发布到本地 Maven、生成两个 APK，运行 JNI、转换、播放回归 |
@@ -124,6 +125,23 @@ python3 tools/verify/run.py run --suite saf --profile cloak-remux-min --abi arm6
 API 29 以下要求 `saf_media_store=UNAVAILABLE_API_29`，报告中 `saf_media_store_checked=0`。
 API 29 起必须通过系统 MediaStore 的新建、写入、读取及清理。完整回归执行相同检查。
 私有测试 Provider 不覆盖系统文档选择器的授权与撤销。
+
+## 系统文档选择器
+
+`picker` 会操作前台界面。使用独立、已解锁的 AOSP 模拟器，需 API 26 或以上，
+并安装 `com.android.documentsui` 和 `com.android.externalstorage`。已在 API 26
+验证。没有匹配的目录导航栏或保存控件时测试失败。该套件不在 daily 中自动运行。
+
+```bash
+python3 tools/verify/run.py run --suite picker --profile cloak-remux-min --abi arm64-v8a --device-api 26 --serial "$SERIAL_26"
+```
+
+测试在 Download 下新建随机目录，推送固定输入。先取消选择，再通过
+`ACTION_OPEN_DOCUMENT` 获取输入，保留读权限并关闭页面。新页面通过
+`ACTION_CREATE_DOCUMENT` 创建输出，转封装后读回 10 个 H.264 样本。
+结束时检查两个 URI 的读写权限均已释放，主机只删除本轮的两个文件和空目录。
+若设备断连，检查 Download 下本次创建的 `ff-<12 位十六进制字符>` 目录。系统选择器和存储提供程序 APK 的摘要也参与复用。
+需要实际重跑界面时追加 `--force`。
 
 ## CPU 播放时文件描述符持续增长
 

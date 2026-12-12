@@ -97,6 +97,10 @@ class DeviceCases(unittest.TestCase):
             return self.cpu
         if args == ('adb', 'shell', 'dumpsys', 'SurfaceFlinger'):
             return self.gpu
+        if args[:4] == ('adb', 'shell', 'pm', 'path'):
+            return 'package:/system/' + args[4] + '.apk'
+        if args[:3] == ('adb', 'shell', 'sha256sum'):
+            return self.picker_hash + '  ' + args[3]
         self.fail(f'unexpected probe {args}')
 
     def snapshot(self, **changes):
@@ -201,6 +205,16 @@ class DeviceCases(unittest.TestCase):
             with self.assertRaises(cases.Blocked):
                 self.snapshot()
             write(path, path.encode())
+
+    def test_picker_tracks_documents_ui_and_requires_emulator(self):
+        self.picker_hash = 'a' * 64
+        first = cases.inputs('device.saf-picker', self.opts)
+        self.assertEqual(first['command'][-1], 'saf-picker')
+        self.picker_hash = 'b' * 64
+        self.assertNotEqual(first, cases.inputs('device.saf-picker', self.opts))
+        os.environ['ANDROID_SERIAL'] = 'phone'
+        with self.assertRaises(cases.Blocked):
+            cases.inputs('device.saf-picker', self.opts)
 
     def test_no_implicit_physical_or_ambiguous_target(self):
         for devices in ([], ['physical'], ['emulator-5554', 'physical']):

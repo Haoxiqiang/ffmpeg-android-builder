@@ -121,12 +121,38 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual([s['commands'] for s in samples], [0, 50, 100])
 
     def test_short_cases_share_budget_even_when_selected_directly(self):
-        for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx', 'device.surface-cpu', 'device.saf',
+        for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx', 'device.surface-cpu', 'device.saf', 'device.saf-picker',
                      'device.regression', 'device.playback-quick', 'device.playback-soak'):
             with self.subTest(case=case), patch.object(runner, 'execute', return_value=(
                     'FAIL', 'fixture', {})) as execute:
                 self.invoke('run', '--case', case, exit_code=1)
                 self.assertEqual(execute.call_args.args[3] is None, case == 'device.playback-soak')
+
+    def test_picker_cleanup_is_scoped_even_when_interrupted(self):
+        with patch.object(subprocess, 'run') as adb:
+            with self.assertRaises(runner.Blocked):
+                with runner.picker_files('physical'):
+                    self.fail('Unexpected physical picker')
+            adb.assert_not_called()
+            with self.assertRaises(KeyboardInterrupt):
+                with runner.picker_files('emulator-5580') as name:
+                    self.assertRegex(name, r'^ff-[0-9a-f]{12}$')
+                    raise KeyboardInterrupt()
+            path = '/sdcard/Download/' + name
+            prefix = ['adb', '-s', 'emulator-5580']
+            self.assertEqual([call.args[0] for call in adb.call_args_list], [
+                prefix + ['shell', 'mkdir', path],
+                prefix + ['push', 'android/app/src/androidTest/assets/video.mp4', path + '/input.mp4'],
+                prefix + ['shell', 'rm', '-f', path + '/input.mp4', path + '/output.mp4'],
+                prefix + ['shell', 'rmdir', path],
+            ])
+
+    def test_picker_does_not_clean_a_directory_it_cannot_create(self):
+        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'adb')) as adb:
+            with self.assertRaises(subprocess.CalledProcessError):
+                with runner.picker_files('emulator-5580'):
+                    self.fail('Directory creation failed')
+            self.assertEqual(adb.call_count, 1)
 
     def test_timeout_cleanup_is_scoped_to_selected_target(self):
         command = [sys.executable, '-c', 'import time; time.sleep(30)']

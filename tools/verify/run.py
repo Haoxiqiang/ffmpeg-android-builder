@@ -1,5 +1,6 @@
 """Run Android SDK acceptance cases from the same entry point locally and in CI."""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -89,7 +90,38 @@ def jni_evidence(text, quick=False):
     return samples, metrics
 
 
+@contextmanager
+def picker_files(serial):
+    if not serial or not serial.startswith('emulator-'):
+        raise Blocked('Select a dedicated picker emulator')
+    folder = 'ff-' + uuid.uuid4().hex[:12]
+    path = '/sdcard/Download/' + folder
+
+    def adb(*args):
+        subprocess.run(['adb', '-s', serial, *args], check=True, timeout=10,
+                       stdout=subprocess.DEVNULL)
+
+    adb('shell', 'mkdir', path)
+    try:
+        adb('push', 'android/app/src/androidTest/assets/video.mp4', path + '/input.mp4')
+        yield folder
+    finally:
+        adb('shell', 'rm', '-f', path + '/input.mp4', path + '/output.mp4')
+        adb('shell', 'rmdir', path)
+
+
 def execute(case, command, log, deadline=None):
+    if case == 'device.saf-picker':
+        try:
+            with picker_files(os.environ.get('ANDROID_SERIAL')) as folder:
+                env = dict(os.environ, FFMPEG_PICKER_FOLDER=folder)
+                return _execute(case, command, log, deadline, env)
+        except subprocess.CalledProcessError as error:
+            raise Blocked('Cannot prepare or clean picker files: ' + str(error)) from error
+    return _execute(case, command, log, deadline)
+
+
+def _execute(case, command, log, deadline, env=None):
     timeout = {'build.sdk': 7200, 'device.jni-soak': 5400,
                'device.playback-soak': 10800}.get(case, 1200)
     if deadline is not None:
@@ -99,7 +131,7 @@ def execute(case, command, log, deadline=None):
     serial = os.environ.get('ANDROID_SERIAL')
     with log.open('w') as output:
         proc = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT,
-                                start_new_session=True)
+                                start_new_session=True, env=env)
         try:
             code = proc.wait(timeout=timeout)
         except (KeyboardInterrupt, subprocess.TimeoutExpired):
@@ -261,7 +293,9 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
-    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {'device.ktx', 'device.playback-matrix', 'device.surface-cpu', 'device.saf'}
+    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {
+        'device.ktx', 'device.playback-matrix', 'device.surface-cpu', 'device.saf', 'device.saf-picker'
+    }
     bounded = bool(cases) and set(cases) <= short_cases
     # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.
     budget = 240 if set(cases) <= PROFILE_CASES else DAILY_SECONDS

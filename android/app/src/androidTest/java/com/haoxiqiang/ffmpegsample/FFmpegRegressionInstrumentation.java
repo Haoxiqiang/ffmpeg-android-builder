@@ -24,7 +24,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     private static final int RESULT_FAILED = 1;
 
     private boolean benchmark, useGl;
-    private String suite;
+    private String suite, pickerFolder;
 
     @Override
     public void onCreate(Bundle arguments) {
@@ -32,6 +32,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         benchmark = arguments != null && "true".equals(arguments.getString("benchmark"));
         useGl = arguments != null && "gles".equals(arguments.getString("renderer"));
         suite = arguments == null ? null : arguments.getString("suite");
+        pickerFolder = arguments == null ? null : arguments.getString("folder");
         start();
     }
 
@@ -66,9 +67,10 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             finish(code, result);
             return;
         }
-        if ("surface-cpu".equals(suite)) {
+        if ("surface-cpu".equals(suite) || "saf-picker".equals(suite)) {
             try {
-                SurfaceProbe.run(this, result);
+                if ("saf-picker".equals(suite)) new PickerRegression(this, pickerFolder).run(result);
+                else SurfaceProbe.run(this, result);
                 result.putString("summary", "PASS");
                 finish(RESULT_OK, result);
             } catch (Exception | AssertionError error) {

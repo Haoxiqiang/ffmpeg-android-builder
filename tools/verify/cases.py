@@ -234,6 +234,19 @@ def inputs(case, opts):
         info = data['device'] = device(opts)
         abi = info['abi']
         data['native'] = [native(abi, opts)]
+        if case == 'device.saf-picker':
+            if not info['emulator'] or int(info['api']) < 26:
+                raise Blocked('Document picker requires an API 26+ emulator')
+            data['picker'] = {}
+            for package in ('com.android.documentsui', 'com.android.externalstorage'):
+                deadline = opts.get('_deadline')
+                path = probe('adb', 'shell', 'pm', 'path', package, deadline=deadline)
+                if not re.fullmatch(r'package:/[a-zA-Z0-9_./+-]+\.apk', path):
+                    raise Blocked('Expected one system APK for ' + package)
+                digest = probe('adb', 'shell', 'sha256sum', path[8:], deadline=deadline)
+                if not re.match(r'^[0-9a-f]{64}\s', digest):
+                    raise Blocked('Missing APK digest for ' + package)
+                data['picker'][package] = digest[:64]
         if opts['suite'] == 'release':
             data['candidate'] = sha(Path(os.environ['FFMPEG_RELEASE_DIR']) / 'SHA256SUMS')
         if case in PROFILE_CASES:
