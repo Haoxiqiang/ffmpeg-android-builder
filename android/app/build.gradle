@@ -20,5 +20,6 @@ android {
 }
 
 dependencies {
-    implementation project(":ffmpeg")
+    implementation project(":ffmpeg-media3")
+    implementation "androidx.media3:media3-ui:${rootProject.media3Version}"
 }

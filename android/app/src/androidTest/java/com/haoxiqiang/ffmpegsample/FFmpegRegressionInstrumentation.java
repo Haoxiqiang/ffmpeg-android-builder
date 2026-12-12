@@ -2,12 +2,18 @@ package com.haoxiqiang.ffmpegsample;
 
 import android.app.Instrumentation;
 import android.content.Context;
+import android.media.MediaExtractor;
+import android.media.MediaFormat;
 import android.os.Bundle;
 
 import com.haoxiqiang.ffmpeg.FFmpeg;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -36,10 +42,32 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                 new String[]{"-version"},
                 "ffmpeg version");
         failures += runLogCallbackTest(result);
-        failures += runSampleProbeTest(result);
-        failures += runSampleTranscodeTest(result);
-        failures += runCancellationTest(result);
+        if (!"cloak-remux-min".equals(BuildConfig.FFMPEG_PROFILE)) {
+            failures += runSampleProbeTest(result);
+            failures += runSampleTranscodeTest(result);
+        }
+        try {
+            File video = copyAsset("video.mp4");
+            File audio = copyAsset("audio.m4a");
+            failures += runRemuxTest(result, video, null);
+            failures += runRemuxTest(result, video, audio);
+            int cancellationFailures = runCancellationTest(result, video);
+            failures += cancellationFailures;
+            if (cancellationFailures == 0) {
+                failures += runRepeatedSessionTest(result);
+            }
+        } catch (IOException | RuntimeException exception) {
+            result.putString("remux_setup", "FAIL " + exception);
+            failures++;
+        }
 
+        try {
+            new Media3Regression(this).run(result);
+        } catch (Exception | AssertionError error) {
+            android.util.Log.e("Media3Regression", "Playback regression failed", error);
+            result.putString("media3", "FAIL " + error);
+            failures++;
+        }
         result.putString("summary", failures == 0 ? "PASS" : "FAIL");
         result.putInt("failures", failures);
         finish(failures == 0 ? RESULT_OK : RESULT_FAILED, result);
@@ -95,6 +123,24 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                 return 1;
             }
 
+            int previous = callbackCount.get();
+            FFmpeg.Session session = FFmpeg.createSession(new String[]{"-definitely_not_an_option"});
+            AtomicInteger scoped = new AtomicInteger();
+            session.setLogCallback((level, message) -> {
+                if (message != null && message.contains("Unrecognized option")) {
+                    scoped.incrementAndGet();
+                }
+            });
+            if (session.execute().exitCode == 0 || callbackCount.get() != previous || scoped.get() == 0) {
+                result.putString("log_callback", "FAIL session callback isolation");
+                return 1;
+            }
+            int scopedCount = scoped.get();
+            FFmpeg.executeWithOutput(new String[]{"-definitely_not_an_option"});
+            if (callbackCount.get() <= previous || scoped.get() != scopedCount) {
+                result.putString("log_callback", "FAIL session callback cleanup");
+                return 1;
+            }
             result.putString("log_callback", "PASS count=" + callbackCount.get());
             return 0;
         } finally {
@@ -158,29 +204,130 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         }
     }
 
-    private int runCancellationTest(Bundle result) {
+    private File copyAsset(String name) throws IOException {
+        File destination = new File(getTargetContext().getCacheDir(), name);
+        try (InputStream input = getContext().getAssets().open(name);
+             FileOutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+        }
+        return destination;
+    }
+
+    private int runRemuxTest(Bundle result, File video, File audio) {
+        String key = audio == null ? "remux_video" : "remux_video_audio";
+        File output = new File(getTargetContext().getCacheDir(), key + ".mp4");
+        String[] args = audio == null
+                ? new String[]{"-i", video.getPath(), "-c", "copy", "-movflags", "+faststart",
+                        "-y", output.getPath()}
+                : new String[]{"-i", video.getPath(), "-i", audio.getPath(), "-map", "0:v",
+                        "-map", "1:a", "-c", "copy", "-movflags", "+faststart", "-y", output.getPath()};
+        try {
+            if (output.exists() && !output.delete()) {
+                throw new IOException("Cannot remove previous result");
+            }
+            FFmpeg.Result command = FFmpeg.createSession(args).execute();
+            if (command.exitCode != 0) {
+                throw new IOException("exit=" + command.exitCode + " " + snippet(command.output));
+            }
+            verifyFaststart(output);
+            verifyTracks(output, audio != null);
+            result.putString(key, "PASS");
+            return 0;
+        } catch (IOException | RuntimeException exception) {
+            result.putString(key, "FAIL " + exception);
+            return 1;
+        }
+    }
+
+    // Fixtures are tiny, so all top-level MP4 boxes have 32-bit sizes.
+    private static void verifyFaststart(File output) throws IOException {
+        try (RandomAccessFile mp4 = new RandomAccessFile(output, "r")) {
+            boolean foundMoov = false;
+            while (mp4.getFilePointer() < mp4.length()) {
+                long position = mp4.getFilePointer();
+                long size = mp4.readInt() & 0xffffffffL;
+                int type = mp4.readInt();
+                if (size < 8 || position + size > mp4.length()) {
+                    throw new IOException("Invalid MP4 box");
+                }
+                if (type == 0x6d6f6f76) { // moov
+                    foundMoov = true;
+                } else if (type == 0x6d646174) { // mdat
+                    if (!foundMoov) {
+                        throw new IOException("mdat precedes moov");
+                    }
+                    return;
+                }
+                mp4.seek(position + size);
+            }
+            throw new IOException("Missing mdat");
+        }
+    }
+
+    private static void verifyTracks(File output, boolean audio) throws IOException {
+        MediaExtractor extractor = new MediaExtractor();
+        try {
+            extractor.setDataSource(output.getPath());
+            if (extractor.getTrackCount() != (audio ? 2 : 1)) {
+                throw new IOException("Unexpected track count " + extractor.getTrackCount());
+            }
+            ByteBuffer sample = ByteBuffer.allocate(4096);
+            for (int index = 0; index < extractor.getTrackCount(); index++) {
+                String expected = index == 0 ? "video/avc" : "audio/mp4a-latm";
+                String mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME);
+                extractor.selectTrack(index);
+                extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC);
+                sample.clear();
+                if (!expected.equals(mime) || extractor.readSampleData(sample, 0) <= 0) {
+                    throw new IOException("Invalid track " + index + " mime=" + mime);
+                }
+                extractor.unselectTrack(index);
+            }
+        } finally {
+            extractor.release();
+        }
+    }
+
+    private int runRepeatedSessionTest(Bundle result) {
+        String[] args = {"-version"};
+        FFmpeg.Session skipped = FFmpeg.createSession(args);
+        skipped.cancel();
+        if (skipped.execute().exitCode != FFmpeg.RESULT_CANCELLED) {
+            result.putString("sessions", "FAIL cancellation before execution");
+            return 1;
+        }
+        for (int index = 0; index < 100; index++) {
+            FFmpeg.Result command = FFmpeg.createSession(args).execute();
+            if (command.exitCode != 0 || !command.output.contains("ffmpeg version")) {
+                result.putString("sessions", "FAIL repeat " + index);
+                return 1;
+            }
+        }
+        result.putString("sessions", "PASS 100");
+        return 0;
+    }
+
+    private int runCancellationTest(Bundle result, File video) {
         CountDownLatch progressSeen = new CountDownLatch(1);
         AtomicReference<FFmpeg.Result> commandResult = new AtomicReference<>();
         AtomicReference<Throwable> commandError = new AtomicReference<>();
-
-        FFmpeg.setProgressCallback((key, value) -> {
+        File output = new File(getTargetContext().getCacheDir(), "cancel.mp4");
+        FFmpeg.Session session = FFmpeg.createSession(new String[]{
+                "-hide_banner", "-progress", "pipe:1", "-re", "-stream_loop", "30",
+                "-i", video.getPath(), "-c", "copy", "-t", "30", "-y", output.getPath()
+        });
+        session.setProgressCallback((key, value) -> {
             if ("progress".equals(key)) {
                 progressSeen.countDown();
             }
         });
-
         Thread commandThread = new Thread(() -> {
             try {
-                commandResult.set(FFmpeg.executeWithOutput(new String[]{
-                        "-hide_banner",
-                        "-progress", "pipe:1",
-                        "-f", "lavfi",
-                        "-re",
-                        "-i", "anullsrc=r=8000:cl=mono",
-                        "-t", "30",
-                        "-f", "null",
-                        "-"
-                }));
+                commandResult.set(session.execute());
             } catch (Throwable throwable) {
                 commandError.set(throwable);
             }
@@ -191,12 +338,12 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
 
         try {
             if (!progressSeen.await(5, TimeUnit.SECONDS)) {
-                FFmpeg.cancel();
+                session.cancel();
                 result.putString("command_cancel", "FAIL no progress callback before cancellation");
                 return 1;
             }
 
-            FFmpeg.cancel();
+            session.cancel();
             commandThread.join(10000);
             long durationMs = System.currentTimeMillis() - startedAt;
 
@@ -231,11 +378,9 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             return 0;
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            FFmpeg.cancel();
+            session.cancel();
             result.putString("command_cancel", "FAIL interrupted");
             return 1;
-        } finally {
-            FFmpeg.setProgressCallback(null);
         }
     }
 

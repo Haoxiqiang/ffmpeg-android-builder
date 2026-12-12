@@ -5,6 +5,10 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity
+            android:name=".Media3PlayerActivity"
+            android:exported="false"
+            android:label="Media3 FFmpeg Player" />
+        <activity
             android:name=".MainActivity"
             android:exported="true">
             <intent-filter>

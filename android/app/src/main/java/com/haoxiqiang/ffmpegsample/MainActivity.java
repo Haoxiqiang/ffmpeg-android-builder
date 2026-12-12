@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
@@ -116,6 +117,11 @@ public final class MainActivity extends Activity {
         versionView = label("", COLOR_TEXT, 15, false);
         statusPanel.addView(statusView, matchWrap());
         statusPanel.addView(versionView, withTopMargin(matchWrap(), 8));
+
+        Button playerButton = primaryButton("Media3 FFmpeg Player");
+        playerButton.setOnClickListener(view ->
+                startActivity(new Intent(this, Media3PlayerActivity.class)));
+        root.addView(playerButton, withTopMargin(matchWrap(), 12));
 
         LinearLayout commandPanel = panel();
         commandPanel.setOrientation(LinearLayout.VERTICAL);
