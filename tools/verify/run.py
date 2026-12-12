@@ -67,6 +67,27 @@ def previous(case, key):
     return None
 
 
+def jni_evidence(text, quick=False):
+    """Reconstruct a complete JNI run from instrumentation output alone."""
+    if re.findall(r'^INSTRUMENTATION_RESULT: summary=(.*)$', text, re.M) != ['PASS']:
+        raise ValueError('Missing or ambiguous JNI completion')
+    samples = [json.loads(line) for line in re.findall(
+        r'^INSTRUMENTATION_STATUS: jni_sample=(.+)$', text, re.M)]
+    if quick:
+        trends.validate_samples(samples, 3)
+        metrics = {'cancel_max_ms': max(row['cancel_max_ms'] for row in samples)}
+    else:
+        metrics = trends.summarize(samples)
+    commands = 100 if quick else 1000
+    for key, expected in (('jni_commands', commands), ('jni_cancel_running', commands // 10),
+                          ('jni_cancel_queued', commands // 10), ('jni_samples', len(samples))):
+        values = re.findall(rf'^INSTRUMENTATION_RESULT: {key}=(.*)$', text, re.M)
+        if values != [str(expected)]:
+            raise ValueError(f'Incomplete or ambiguous JNI evidence for {key}')
+        metrics[key] = expected
+    return samples, metrics
+
+
 def execute(case, command, log, deadline=None):
     timeout = {'build.sdk': 7200, 'device.jni-soak': 5400,
                'device.playback-soak': 10800}.get(case, 1200)
@@ -122,14 +143,15 @@ def execute(case, command, log, deadline=None):
                     for series in samples.values()):
                 return 'FAIL', 'Incomplete benchmark samples', metrics
             save(log.parent.parent / ('metrics/' + case + '.json'), samples)
-        if case == 'device.jni-soak':
+        if case in ('device.jni-quick', 'device.jni-soak'):
+            quick = case == 'device.jni-quick'
             try:
-                samples = [json.loads(line) for line in re.findall(
-                    r'^INSTRUMENTATION_STATUS: jni_sample=(.+)$', text, re.M)]
-                metrics.update(trends.summarize(samples))
+                samples, measured = jni_evidence(text, quick)
+                metrics.update(measured)
             except ValueError as error:
                 return 'FAIL', str(error), metrics
-            save(log.parent.parent / 'metrics/jni.json', samples)
+            filename = 'jni-quick.json' if quick else 'jni.json'
+            save(log.parent.parent / 'metrics' / filename, samples)
         limits = load(Path('tests/acceptance/thresholds.json'))[case]
         for bound, checks in limits.items():
             for key, limit in checks.items():
@@ -286,7 +308,14 @@ def baseline(run_ids):
         if measurements and key != row['fingerprint']:
             raise ValueError('JNI calibration requires identical inputs and device')
         key = row['fingerprint']
-        measurements.append(row['metrics'])
+        if snap['files']['tools/verify/trends.py'] != sha(ROOT / 'tools/verify/trends.py'):
+            raise ValueError('JNI measurement rules changed: ' + name)
+        samples, measured = jni_evidence((src / 'logs' / (case + '.log')).read_text(errors='replace'))
+        if fingerprint(load(src / 'metrics/jni.json')) != fingerprint(samples):
+            raise ValueError('JNI samples differ from log: ' + name)
+        if any(row['metrics'].get(k) != v for k, v in measured.items()):
+            raise ValueError('JNI metrics differ from log: ' + name)
+        measurements.append(measured)
     identity = baseline_identity(snap)
     path = 'tests/acceptance/baselines/' + fingerprint(identity) + '.json'
     result = dict(identity=identity, runs=run_ids, thresholds=trends.calibrate(measurements))

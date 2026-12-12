@@ -27,6 +27,7 @@ python3 tools/verify/run.py run --suite daily --abi arm64-v8a --serial emulator-
 日常用例单独或组合执行时，共用 9 分钟预算，包含设备探测。仅运行 `matrix` 或
 `ktx` 时同样适用。预留约 1 分钟清理和归档。超时终止当前用例，
 未启动的用例标记为 BLOCKED。输入一致时仅复用通过的功能用例。
+JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/jni-quick.json`。
 短测不能生成 JNI 长稳基线，也不能替代发布前的两小时长稳和性能复测。
 
 ## 套件
@@ -115,7 +116,10 @@ FD、线程数、Native Heap 字节和 RSS KiB 分开判断。
 python3 tools/verify/run.py baseline "$run1" "$run2" "$run3" > /tmp/jni-baseline.json
 ```
 
-工具将建议的仓库路径写到标准错误。审核通过后保存到该路径。
+生成时逐轮校验输入指纹和原始日志摘要，从日志重算 21 组采样的资源趋势及最大取消耗时，
+再和 `metrics/jni.json`、`results.json` 交叉核对。命令或取消次数不完整、重复上报、
+采样记录不一致、趋势算法版本变化都会拒绝生成。工具将建议的仓库路径写到标准错误。
+审核通过后保存到该路径。模拟器和真机分别校准，不能共用阈值。
 每项阈值取干净运行中的最大持续增量。无基线时普通测量标注未校准，发布验收返回 BLOCKED。
 
 ## 扩展播放样本

@@ -13,10 +13,9 @@ def _validate(record, keys, minimum=0):
             raise ValueError(f'Expected integer {key} >= {minimum}, got {value!r}')
 
 
-def summarize(samples):
-    """Return the smallest sustained increase between three 250-command windows."""
-    if not isinstance(samples, list) or len(samples) != 21:
-        raise ValueError('Expected 21 JNI samples')
+def validate_samples(samples, count):
+    if not isinstance(samples, list) or len(samples) != count:
+        raise ValueError(f'Expected {count} JNI samples')
     for index, sample in enumerate(samples):
         _validate(sample, ('commands', 'cancel_max_ms'))
         _validate(sample, RESOURCES, minimum=1)
@@ -25,6 +24,10 @@ def summarize(samples):
         if index == 0 and sample['cancel_max_ms'] != 0:
             raise ValueError('Unexpected cancel timing before first command')
 
+
+def summarize(samples):
+    """Return the smallest sustained increase between three 250-command windows."""
+    validate_samples(samples, 21)
     result = {'cancel_max_ms': max(row['cancel_max_ms'] for row in samples)}
     # Discard initial state and warmup (commands 1–250). A one-off jump or spike
     # must not look like continuous growth in both consecutive window deltas.

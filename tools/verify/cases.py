@@ -245,7 +245,7 @@ def inputs(case, opts):
             if profile != MIN or manifest['profileFlags'] != plan['base'] + plan['flags']:
                 raise Blocked(f'Expected isolated {variant} library')
             files.extend([path, 'tools/verify/profile_analysis.py', 'config/profiles.sh'])
-        if case == 'device.jni-soak':
+        if case in ('device.jni-quick', 'device.jni-soak'):
             files.append('tools/verify/trends.py')
         with zipfile.ZipFile(APKS[0]) as apk:
             if hashlib.sha256(apk.read(f'lib/{abi}/libffmpeg.so')).hexdigest() != data['native'][0]['sha256']:

@@ -49,18 +49,27 @@ class InstrumentationTests(unittest.TestCase):
 
     def test_short_jni_is_not_soak(self):
         fields = dict(jni_commands=100, jni_cancel_running=10, jni_cancel_queued=10, jni_samples=3)
-        self.assertEqual(self.replay('jni-quick', fields)[0], 'PASS')
-        self.assertEqual(self.replay('jni-soak', fields)[0], 'FAIL')
+        status = self.jni_samples(100)
+        self.assertEqual(self.replay('jni-quick', fields, status)[0], 'PASS')
+        self.assertEqual(len(run.load(self.directory / 'metrics/jni-quick.json')), 3)
+        self.assertEqual(self.replay('jni-soak', fields, status)[0], 'FAIL')
+        for invalid in ('', status.replace('"commands": 50', '"commands": 0'),
+                        status.replace('"fds": 101', '"fds": 0')):
+            self.assertEqual(self.replay('jni-quick', fields, invalid)[0], 'FAIL')
         fields['jni_cancel_queued'] = 9
-        self.assertEqual(self.replay('jni-quick', fields)[0], 'FAIL')
+        self.assertEqual(self.replay('jni-quick', fields, status)[0], 'FAIL')
 
-    def test_jni_requires_all_samples(self):
-        fields = dict(jni_commands=1000, jni_samples=21, jni_cancel_running=100, jni_cancel_queued=100)
+    def jni_samples(self, commands):
         status = ''
-        for cmd in range(0, 1001, 50):
+        for cmd in range(0, commands + 1, 50):
             sample = dict(commands=cmd, rss_kb=10000, fds=101, native_heap_bytes=20000,
                           threads=20, cancel_max_ms=100 if cmd else 0)
             status += 'INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(sample) + '\n'
+        return status
+
+    def test_jni_requires_all_samples(self):
+        fields = dict(jni_commands=1000, jni_samples=21, jni_cancel_running=100, jni_cancel_queued=100)
+        status = self.jni_samples(1000)
         self.assertEqual(self.replay('jni-soak', fields)[0], 'FAIL')
         verdict, _, metrics = self.replay('jni-soak', fields, status)
         self.assertEqual(verdict, 'PASS')
