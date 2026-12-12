@@ -1,57 +1,61 @@
-# Media3 FFmpeg playback
+# FFmpeg playback for Media3
 
-The sample's **Media3 FFmpeg Player** opens a [20-second sync clip](../fixture.md).
-Use **Open video** for a local document. Playback starts in **FFmpeg only**.
-The diagnostics report the actual decoder names from ExoPlayer. For the built-in
-clip, expect `ffmpeg9.1-h264` and `ffmpeg9.1-aac` with FFmpeg 9.1.
-The file picker uses Android's Storage Access Framework without broad storage access.
+For local MP4 playback, each player owns its FFmpeg decoders. Media3 handles
+extraction, buffering, timing, seeking and audio output.
 
-## Build and publish
+| Input | Output |
+| --- | --- |
+| H.264, 8-bit SDR | Android Surface |
+| AAC-LC, mono or stereo | 16-bit PCM |
 
-From the repository root, configure the Android SDK and NDK as described in
-[the build guide](../../docs/build-flow.md). Install CMake 3.22+ and Ninja
-on PATH. The Gradle build runs the core SDK build, then links the JNI bridge
-using the same NDK, ABI, native API and generated FFmpeg headers.
+The extension does not support DRM, HDR, HEVC or network playback.
 
-```sh
-./android/gradlew -p android -PffmpegProfile=cloak-remux-min -PffmpegAbis=arm64-v8a \
-  :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository \
-  :app:assembleDebug :app:assembleDebugAndroidTest
+## Publish the extension and core SDK
+
+Run from the repository root with the [SDK and NDK configured](../../docs/build-flow.md),
+CMake 3.22+ and Ninja on `PATH`. This example targets ARM64 and API 26.
+
+```bash
+./build.sh --profile=cloak-remux-min -abis=arm64-v8a --export-static
+./android/gradlew -p android -PffmpegPrebuilt=true -PffmpegProfile=cloak-remux-min \
+  -PffmpegAbis=arm64-v8a :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository
 ```
 
-The publication task verifies both AARs, then writes them into the same local
-repository at `android/ffmpeg/build/repo/`. The default Gradle profile is
-`cloak-remux` (API 26, both ARM ABIs). Use `-PffmpegProfile=default` for the
-API 21 configuration. With `-PffmpegPrebuilt=true`, keep the matching
-`output/static/include/<abi>` trees in addition to the core binaries and
-manifests. Use `-PffmpegNdkHome` to point to the same revision elsewhere.
+The bridge needs `output/static/include/<abi>/` from the same build as
+`output/android/<abi>/`. Keep the [Gradle settings](../README.md#build-the-core-aar)
+in sync with `build.sh`. If the NDK moved, pass `-PffmpegNdkHome=/path/to/ndk`
+with the same revision.
 
-## Use from an Android app
+Publishing verifies both AARs and replaces their `0.1.0-local` artifacts in
+`android/ffmpeg/build/repo/`. The core supplies `libffmpeg.so`, the extension
+supplies `libffmpeg_media3.so`. Keep both artifacts and their notices together.
+The audio decoder adapts [AndroidX Media3 1.8.0](https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg).
 
-Enable AndroidX. Configure Google Maven, Maven Central and the local repository
-in settings.gradle. Keep the two local artifacts from the same build together.
-The example coordinate is for local testing and is overwritten on each publication.
+## Add playback to an app
+
+Enable AndroidX. Add the local repository to `settings.gradle`.
 
 ```groovy
 dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url = uri("/path/to/ffmpeg-android-maker/android/ffmpeg/build/repo") }
+        maven { url = uri("/path/to/ffmpeg-android-builder/android/ffmpeg/build/repo") }
     }
 }
 ```
 
+In the app's `build.gradle`, use the Maven dependency to pull in ExoPlayer,
+Media3 Decoder and the core SDK. Keep Media3 at 1.8.0 because the renderers use unstable APIs.
+
 ```groovy
 dependencies {
     implementation "com.haoxiqiang.ffmpeg:ffmpeg-media3:0.1.0-local"
-    implementation "androidx.media3:media3-ui:1.8.0" // only for PlayerView
+    implementation "androidx.media3:media3-ui:1.8.0" // for PlayerView
 }
 ```
 
-The published extension transitively supplies ExoPlayer, Media3 Decoder and
-`ffmpeg-android`. Copying just the bridge AAR loses those dependencies.
-Keep Media3 artifacts at 1.8.0 because the renderers use unstable APIs.
+Create the player in an Activity with a `PlayerView` and a readable local `Uri`.
 
 ```java
 import androidx.media3.common.MediaItem;
@@ -59,7 +63,6 @@ import androidx.media3.exoplayer.ExoPlayer;
 import com.haoxiqiang.ffmpeg.media3.DecoderMode;
 import com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory;
 
-// In an Activity. playerView is a Media3 PlayerView and uri a readable local Uri.
 FfmpegRenderersFactory factory = new FfmpegRenderersFactory(this)
         .setDecoderMode(DecoderMode.FFMPEG_ONLY);
 ExoPlayer player = new ExoPlayer.Builder(this).setRenderersFactory(factory).build();
@@ -69,43 +72,33 @@ player.prepare();
 player.play();
 ```
 
-Detach PlayerView and release the player when leaving the screen. When switching
-between CPU and MediaCodec output, recreate the Surface before attaching a new
-player. The sample demonstrates lifecycle, seek position and mode restoration.
-
-| DecoderMode | Track selection |
+| `DecoderMode` | Initial selection per audio or video track |
 | --- | --- |
-| FFMPEG_ONLY | Only FFmpeg audio and video renderers |
-| PREFER_FFMPEG | FFmpeg first, platform for unsupported tracks (factory default) |
-| PREFER_SYSTEM | Platform first, FFmpeg for unsupported tracks |
-| SYSTEM_ONLY | Only platform audio and video renderers |
+| `PREFER_FFMPEG` (factory default) | Use FFmpeg if supported, otherwise the platform |
+| `PREFER_SYSTEM` | Use the platform if supported, otherwise FFmpeg |
+| `FFMPEG_ONLY` (sample default) | FFmpeg only |
+| `SYSTEM_ONLY` | Platform only |
 
-Preference controls initial selection per track. It does not retry midstream
-decoder failures. Text and metadata renderers follow Media3 defaults.
+Decoder failures during playback do not trigger a retry. Media3 handles text
+and metadata as usual. Detach the view and release the player on exit. When
+switching between CPU and MediaCodec output, recreate the Surface before attaching
+the next player. See [Media3PlayerActivity](../app/src/main/java/com/haoxiqiang/ffmpegsample/Media3PlayerActivity.java).
 
-## Scope and verification
+## Verify playback
 
-Media3 extracts MP4 samples and owns buffering, timing, seek and audio output.
-The extension decodes clear H.264 8-bit SDR to an Android Surface and AAC-LC
-mono/stereo to 16-bit PCM. It does not provide DRM, HDR, HEVC or network
-playback support. Each player owns its codec contexts and never invokes the CLI.
-The core SDK owns libffmpeg.so. The extension only packages libffmpeg_media3.so.
-Retain both artifacts' notices and check the chosen FFmpeg configuration before
-redistribution. The adapted audio source is from
-[AndroidX Media3 1.8.0](https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg).
+After publishing, check that an app depending only on the extension packages
+exactly the two expected native libraries per ABI.
 
-After the build above, verify the independent consumer and run device checks
-with adb on PATH and a matching emulator selected.
-
-```sh
+```bash
 ./android/gradlew -p tests/media3-consumer -Pabis=arm64-v8a -Papi=26 verifyPlaybackApk
-./tools/verify/device.sh
 ```
 
-The independent APK only declares the published extension. Its check compares
-all packaged native entries against the two expected libraries per ABI. Device
-tests require both decoder names, advancing audio, first frame, ordered video
-timestamps, seek and pause recovery, delayed final frame, switching and errors.
-The sync check samples video PTS against the audio-backed player clock after
-two seconds of warm-up, with a 100 ms P95 limit. It does not measure physical
-speaker or panel latency. Use the flashing dial and beeps for a manual check.
+Run the [device tests](../README.md#device-regression) with the same ABI.
+They check decoder names, audio progress, first and last frames, timestamp
+order, seeking, pause recovery, mode switches and errors. After two seconds
+of warm-up, the 95th percentile of video timestamp drift against the player
+clock must stay within 100 ms. This excludes speaker and display latency.
+
+In **Media3 FFmpeg Player**, the [20-second sync clip](../fixture.md) should
+show `ffmpeg9.1-h264` and `ffmpeg9.1-aac`. Compare the dial flashes with the
+beeps, or use **Open video** to pick a file without broad storage access.

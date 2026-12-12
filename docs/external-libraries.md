@@ -136,6 +136,27 @@ Current component versions are defined in `config/versions.sh`:
 | `libx264` | commit `b35605ace3ddf7c1a5d67a2eb553f034aef41d55` |
 | `libx265` | `4.1` |
 
+### Verifying source archives
+
+When updating a tarball version, verify its upstream release and update
+`config/archive-sha256.txt` with the output of `shasum -a 256 <filename>`
+from the archive directory. Use the published libaom and libvpx release
+archives because Gitiles snapshots embed the download time. Run
+`bash tests/shell/download.sh` to check coverage of the configured URLs.
+
+Every pinned archive is checked before extraction. A missing or changed
+`.archive-sha256` marker triggers a fresh download, including on the first
+build after upgrading an old cache. The replaced directory is kept under
+`sources/<component>/.previous.*` for recovery. The marker records the original archive
+digest. It cannot detect edits made later to the extracted source files.
+Remove the component's extracted directory to force a verified download.
+
+For an unlisted FFmpeg release, use
+`FFMPEG_SOURCE_SHA256=<64-hex-digits> ./build.sh --source-tar=<version>`.
+Leaving this variable unset for a custom release prints a warning and records
+the downloaded digest without verifying it against a known value. Built-in
+pins take precedence. Git checkouts do not use the tarball manifest.
+
 ## Build Systems
 
 The repository uses several upstream build systems:

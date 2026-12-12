@@ -1,209 +1,94 @@
 # FFmpeg Android CMake Maker
 
-[简体中文](README.md) | **English**
+[简体中文](README.md) · English
 
-This project cross-compiles FFmpeg for Android and aggregates the usual set of
-FFmpeg shared libraries into one `libffmpeg.so` per ABI. It removes the need to
-package, load, and configure split libraries such as `libavcodec.so`,
-`libavformat.so`, and `libavutil.so`, making the result easier to integrate
-directly into an Android project or package as an AAR.
+Build FFmpeg 9.1, its CLI and JNI bridge into one `libffmpeg.so` per ABI. The AAR bundles the Java API with the native libraries. For H.264 and AAC-LC playback in ExoPlayer, see the [Media3 extension](android/ffmpeg-media3/README.md).
 
-Bash scripts handle source downloads, Android NDK cross-compilation, and build
-configuration. CMake then links the following into a single shared library:
+## Build an arm64 AAR
 
-- FFmpeg static libraries
-- Enabled third-party static libraries such as `libopus`, `libx264`, and
-  `libx265`
-- The FFmpeg CLI entry point, JNI bridge, and Java API
+Run these commands from the repository root to build the small profile for local remuxing and audio conversion. It requires Android API 26.
 
-The final output has a simple structure:
-
-```text
-output/android/<abi>/libffmpeg.so
-```
-
-The build also checks for text relocations and unexpected dependencies on
-split `libav*.so` libraries.
-
-This project is based on
-[`Javernaut/ffmpeg-android-maker`](https://github.com/Javernaut/ffmpeg-android-maker).
-It preserves the upstream source download and Android toolchain setup while
-adding static builds, CMake aggregation, JNI, a Java sample, and an AAR module.
-
-## SDK build and verification
-
-Use Python 3 and shasum in addition to the tools below. The legacy CMake
-script forwards to `./build.sh --target=android`. The shell defaults to API 21
-and all four ABIs. Direct Gradle builds default to cloak-remux and API 26.
-The Java wrapper and JNI library must be upgraded together.
+Install Android SDK Platform 36, the NDK, JDK 17 or 21, CMake 3.22+, Python 3, `shasum`, `pkg-config`, `curl` and `tar`. Use absolute paths without spaces. See the [Dockerfile](tools/docker/Dockerfile) for Linux dependencies.
 
 ```bash
-./build.sh --dry-run --profile=cloak-remux-min
+export ANDROID_SDK_HOME="$HOME/Library/Android/sdk"
+export ANDROID_NDK_HOME="$ANDROID_SDK_HOME/ndk/28.2.13676358"
+
 ./build.sh --target=aar --profile=cloak-remux-min -abis=arm64-v8a
-./tests/shell/build.sh
-./tests/elf/run.sh
 ```
 
-[Build and cache](docs/build-flow.md) · [AAR, Maven and device tests](android/README.md)
+Adjust the macOS SDK path and NDK revision to match your installation. Copy `android/ffmpeg/build/outputs/aar/ffmpeg-release.aar` to your application's `app/libs/` directory. Add the dependency in `app/build.gradle.kts`.
+
+```kotlin
+dependencies {
+    implementation(files("libs/ffmpeg-release.aar"))
+}
+```
+
+## Choose a build profile
+
+| `--profile` | Use case | Default API / ABIs | arm64 library |
+| --- | --- | --- | ---: |
+| `default` | General transcoding with FFmpeg's default components | 21 / all four | 21.2 MiB |
+| `cloak-remux` | Optimize for size with `--enable-small` and retain common codecs | 26 / both ARM | 15.1 MiB |
+| `cloak-remux-min` | Local TS or HLS to MP4 and audio to AAC. No network protocols or video encoders | 26 / both ARM | 4.1 MiB |
+
+Sizes refer to one `.so` from the [9.1 build matrix](docs/ffmpeg-9.1.md#matrix-results). The ARM ABIs are `armeabi-v7a` and `arm64-v8a`. The full set also includes `x86` and `x86_64`.
+
+**The shell defaults to `default`. Direct Gradle builds default to `cloak-remux`.** Use `-android=26` to set the minimum API and `-abis=arm64-v8a,x86_64` to target an arm64 phone and an x86_64 emulator.
+
+### Output files
+
+| Product | Option for `./build.sh` | Output |
+| --- | --- | --- |
+| One JNI library and its manifest | `--target=android` (default) | `output/android/<abi>/` |
+| Java API and JNI libraries | `--target=aar` | `android/ffmpeg/build/outputs/aar/ffmpeg-release.aar` |
+| FFmpeg static libraries and headers | `--target=static` | `output/static/{lib,include}/<abi>/` |
+| Separate FFmpeg shared libraries and headers | `--target=shared` | `output/{lib,include}/<abi>/` |
+
+For manual integration, copy `libffmpeg.so` to `app/src/main/jniLibs/<abi>/` for each ABI you just built. Other directories may contain older builds. Update [FFmpeg.java](java/com/haoxiqiang/ffmpeg/FFmpeg.java) and the [R8 rules](android/ffmpeg/consumer-rules.pro) with the native libraries.
+
+## Call FFmpeg from Android
+
+Run commands on a worker thread. Pass each argument as a separate string and omit the executable name. This example converts the first audio track of a WebM file to AAC. Set `outputPath` to a writable `.m4a` path.
+
+```java
+import com.haoxiqiang.ffmpeg.FFmpeg;
+
+// Inside a method running on a worker thread
+String[] args = {
+    "-i", inputPath, "-map", "0:a:0", "-vn",
+    "-c:a", "aac", "-b:a", "128k", outputPath
+};
+FFmpeg.Result result = FFmpeg.executeWithOutput(args);
+if (result.exitCode != 0) {
+    android.util.Log.e("FFmpeg", result.output);
+}
+```
+
+- Use `FFmpeg.execute(args)` for just the exit code and `FFmpeg.version()` for the version.
+- For progress or cancellation, create a one-shot session with `FFmpeg.createSession(args)`, register a callback with `session.setProgressCallback(...)` and call `session.execute()`. Call `session.cancel()` from another thread to cancel only that session.
+- Commands run serially within the process. Output capture temporarily redirects process-wide stdout and stderr and retains up to 1 MiB.
 
 ## Local media with FFmpeg 9.1
 
-The SDK targets FFmpeg 9.1 (Gauss). `cloak-remux-min` can copy TS or local HLS
-to MP4, extract AAC with `-vn -c:a copy`, and convert WebM/MKV Opus, MP3, AC3
-or EAC3 to AAC. It uses native codecs and requires no external libraries.
-Pass the arguments after `ffmpeg` as separate strings to `FFmpeg.execute`.
-
 ```bash
-ffmpeg -i input.webm -map 0:a:0 -vn -c:a aac -b:a 128k output.m4a
-ffmpeg -i input.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 128k output.mp4
+# Remux compatible streams from TS to MP4
 ffmpeg -i input.ts -c copy output.mp4
+
+# Copy the video from MKV and convert the audio to AAC
+ffmpeg -i input.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 128k output.mp4
+
+# Keep the first five video packets
 ffmpeg -i input.mp4 -map 0:v:0 -c copy -bsf:v trim=start_type=pkt_index:start=0:end_type=pkt_index:end=5 first-five.mp4
 ```
 
-The last example keeps the first five video packets. For a decodable
-standalone clip, start at a keyframe and account for frame reordering.
-Use `-bsf:v side_data=remove=displaymatrix` to discard rotation metadata.
-The minimum profile has no network protocols or video encoders. For VP8,
-VP9 and AV1 WebM, use the audio-only example. See the [upgrade report](docs/ffmpeg-9.1.md).
+For a standalone clip, start at a keyframe and account for frame reordering. Use `-bsf:v side_data=remove=displaymatrix` to discard rotation metadata.
 
-## Quick Start
+## Build and release
 
-Install the Android SDK, Android NDK, and the common build tools, including
-`cmake`, `ninja`, `nasm`, `pkg-config`, `git`, `curl`, and `tar`. For a Linux
-setup reference, see [`tools/docker/Dockerfile`](tools/docker/Dockerfile).
+- [Build options and caching](docs/build-flow.md) · Use `--abi-jobs=2 --jobs=8` for parallel builds. Add `--export-static` to export static libraries and headers alongside Android or AAR builds.
+- [External libraries](docs/external-libraries.md) · Enable libopus with `--enable-libopus`. The minimum profile already decodes Opus natively. Enabling libx264 or libx265 sets `--enable-gpl`.
+- [Android sample, split AARs and Maven publishing](android/README.md) · [Documentation index](docs/README.md)
 
-Set the absolute SDK and NDK paths:
-
-```bash
-export ANDROID_SDK_HOME=/absolute/path/to/android/sdk
-export ANDROID_NDK_HOME=/absolute/path/to/android/ndk
-```
-
-Use the unified CMake build entry point:
-
-```bash
-./build.sh -abis=arm64-v8a,x86_64
-```
-
-The generated files are:
-
-```text
-output/android/arm64-v8a/libffmpeg.so
-output/android/x86_64/libffmpeg.so
-```
-
-When `-abis` is omitted, the build targets `x86`, `x86_64`, `armeabi-v7a`, and
-`arm64-v8a` by default.
-
-## Common Configuration
-
-```bash
-# Select the Android API level
-./build.sh -abis=arm64-v8a -android=24
-
-# Enable an external library; it is also aggregated into libffmpeg.so
-./build.sh -abis=arm64-v8a --enable-libopus
-
-# Build all supported non-GPL external libraries
-./build.sh -abis=arm64-v8a -all-free
-
-# Select an FFmpeg version
-./build.sh -abis=arm64-v8a --source-tar=9.1
-```
-
-Supported external libraries:
-
-- Non-GPL: `libaom`, `libdav1d`, `libmp3lame`, `libopus`, `libtwolame`,
-  `libspeex`, `libvpx`, `libwebp`, `libfreetype`, `libfribidi`, `mbedtls`,
-  `libbluray`, and `libxml2`
-- GPL: `libx264` and `libx265`
-
-See [`docs/external-libraries.md`](docs/external-libraries.md) for all flags and
-validated combinations. Enabling `libx264` or `libx265` also enables FFmpeg's
-GPL configuration. Review the corresponding license obligations before
-distributing the output.
-
-## Android Integration
-
-Open **Media3 FFmpeg Player** in the Android sample for H.264 and AAC-LC software playback, local file selection and decoder comparison. See [Media3 setup and publishing](android/ffmpeg-media3/README.md).
-
-Copy only the selected ABI libraries from `output/android/` into the application's
-`jniLibs` directory. Other ABIs may contain previous builds.
-
-```text
-app/src/main/jniLibs/
-├── arm64-v8a/libffmpeg.so
-└── x86_64/libffmpeg.so
-```
-
-The Java wrapper is located under `java/com/haoxiqiang/ffmpeg/` and loads the
-single native library with:
-
-```java
-System.loadLibrary("ffmpeg");
-```
-
-It provides version queries, FFmpeg command execution, captured output, log and
-progress callbacks, and cancellation:
-
-```java
-String version = FFmpeg.version();
-
-FFmpeg.Result result = FFmpeg.executeWithOutput(new String[] {
-    "-hide_banner", "-i", inputPath, "-c", "copy", outputPath
-});
-```
-
-Command execution is synchronous and should run on a worker thread. Arguments
-passed to `FFmpeg.execute(...)` must not include the `ffmpeg` program name.
-
-`android/` contains a Java-only sample application and an Android Library
-module. Use it to verify the API or generate an AAR containing the Java wrapper
-and `libffmpeg.so`:
-
-```bash
-cd android
-./gradlew -PffmpegAbis=arm64-v8a,x86_64 :ffmpeg:assembleRelease
-```
-
-The AAR is generated at:
-
-```text
-android/ffmpeg/build/outputs/aar/ffmpeg-release.aar
-```
-
-A one-shot Session scopes callbacks and cancellation to one command. Run
-execute() on a worker thread. Native commands are serialized. Output capture
-temporarily redirects process stdout/stderr and retains up to 1 MiB.
-
-```java
-FFmpeg.Session session = FFmpeg.createSession(args);
-session.setProgressCallback((key, value) -> android.util.Log.d(key, value));
-FFmpeg.Result result = session.execute();
-```
-
-## Build Entry Points
-
-| Script | Purpose |
-| --- | --- |
-| `build.sh` | Main entry point for android (default), aar, static and shared |
-| `ffmpeg-android-maker-cmake.sh` | Alias for `./build.sh --target=android` |
-| `ffmpeg-android-maker-static.sh` | Generates only the FFmpeg and external dependency static libraries |
-| `ffmpeg-android-maker.sh` | Preserved upstream-compatible entry point; generates multiple FFmpeg shared libraries |
-
-Downloaded sources, intermediate build files, diagnostics, and final outputs
-are stored in `sources/`, `build/`, `stats/`, and `output/`. These directories
-are generated and are not source-controlled state.
-
-More implementation details:
-
-- [`docs/build-flow.md`](docs/build-flow.md)
-- [`docs/cmake-redesign-plan.md`](docs/cmake-redesign-plan.md)
-- [`docs/external-libraries.md`](docs/external-libraries.md)
-
-## License
-
-The build scripts retain the upstream project's MIT License. See
-[`LICENSE.txt`](LICENSE.txt). FFmpeg and its external libraries have their own
-license requirements; verify compliance based on the enabled components and
-FFmpeg configuration before distributing any binaries.
+Based on [Javernaut/ffmpeg-android-maker](https://github.com/Javernaut/ffmpeg-android-maker). The build scripts retain the [MIT license](LICENSE.txt). Check the licenses of FFmpeg and the selected external libraries before distribution.
