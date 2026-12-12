@@ -2,7 +2,7 @@
 
 CROSS_FILE_NAME=crossfile-${ANDROID_ABI}.meson
 
-rm ${CROSS_FILE_NAME}
+rm -f "${CROSS_FILE_NAME}"
 
 cat > "${CROSS_FILE_NAME}" << EOF
 [binaries]

@@ -15,7 +15,7 @@ case "$OSTYPE" in
 esac
 
 if [[ $OSTYPE == "darwin"* ]]; then
-  HOST_NPROC=$(sysctl -n hw.physicalcpu 2>/dev/null)
+  HOST_NPROC=$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)
 else
   HOST_NPROC=$(nproc)
 fi

@@ -1,18 +1,11 @@
 #!/usr/bin/env bash
 
-case $ANDROID_ABI in
-  x86)
-    # Disabling assembler optimizations, because they have text relocations
-    EXTRA_BUILD_CONFIGURATION_FLAGS="$EXTRA_BUILD_CONFIGURATION_FLAGS --disable-asm"
-    ;;
-  x86_64)
-    EXTRA_BUILD_CONFIGURATION_FLAGS="$EXTRA_BUILD_CONFIGURATION_FLAGS --x86asmexe=${NASM_EXECUTABLE}"
-    ;;
-esac
-
-# Static archives are later linked into libffmpeg.so. Some architecture-specific
-# FFmpeg assembly objects are not suitable for that shared-library aggregation.
-EXTRA_BUILD_CONFIGURATION_FLAGS="$EXTRA_BUILD_CONFIGURATION_FLAGS --disable-asm"
+# Opt into assembly per ABI only after linker and device verification.
+if [[ $ASM_MODE != on ]]; then
+  EXTRA_BUILD_CONFIGURATION_FLAGS+=" --disable-asm"
+elif [[ $ANDROID_ABI == x86* ]]; then
+  EXTRA_BUILD_CONFIGURATION_FLAGS+=" --x86asmexe=${NASM_EXECUTABLE}"
+fi
 
 if [ "$FFMPEG_GPL_ENABLED" = true ] ; then
     EXTRA_BUILD_CONFIGURATION_FLAGS="$EXTRA_BUILD_CONFIGURATION_FLAGS --enable-gpl"
@@ -36,13 +29,6 @@ EXTRA_LDFLAGS="-Wl,-z,max-page-size=16384 $DEP_LD_FLAGS"
 FFMPEG_STATIC_BUILD_DIR=${BUILD_DIR_FFMPEG_STATIC}/build/${ANDROID_ABI}
 FFMPEG_STATIC_INSTALL_DIR=${BUILD_DIR_FFMPEG_STATIC}/${ANDROID_ABI}
 
-if [[ -f ${SOURCES_DIR_ffmpeg}/config.h ]]; then
-  echo "Cleaning in-tree FFmpeg configure state before out-of-tree static build"
-  cd ${SOURCES_DIR_ffmpeg}
-  ${MAKE_EXECUTABLE} distclean
-fi
-
-rm -rf ${FFMPEG_STATIC_BUILD_DIR}
 mkdir -p ${FFMPEG_STATIC_BUILD_DIR}
 cd ${FFMPEG_STATIC_BUILD_DIR}
 

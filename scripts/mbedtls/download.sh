@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
-
-MBEDTLS_VERSION=v3.6.3
-
-if [ ! -d "$MBEDTLS_VERSION" ]; then
-  git clone \
-   --depth 1 \
-   --branch $MBEDTLS_VERSION \
-   --recursive \
-   https://github.com/Mbed-TLS/mbedtls.git \
-   $MBEDTLS_VERSION
+if [[ ! -f $MBEDTLS_VERSION/CMakeLists.txt ]]; then
+  stage=$(mktemp -d ./.mbedtls.XXXXXX)
+  git clone --depth 1 --branch "$MBEDTLS_VERSION" --recursive \
+    https://github.com/Mbed-TLS/mbedtls.git "$stage/tree"
+  if [[ -e $MBEDTLS_VERSION ]]; then mv "$MBEDTLS_VERSION" "$stage/previous"; fi
+  mv "$stage/tree" "$MBEDTLS_VERSION"
+  rm -rf "$stage"
 fi
-
-LIBRARY_NAME=mbedtls
-export SOURCES_DIR_${LIBRARY_NAME}=$(pwd)/${MBEDTLS_VERSION}
+export SOURCES_DIR_mbedtls=$PWD/$MBEDTLS_VERSION

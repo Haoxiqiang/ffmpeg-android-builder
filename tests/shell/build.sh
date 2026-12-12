@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -eo pipefail
+cd "$(dirname "$0")/../.."
+root=$PWD
+expect_failure() {
+  if "$@" >/dev/null 2>&1; then echo "Unexpected success: $*" >&2; exit 1; fi
+}
+for bad in --profile=no --bogus -abis=bogus -abis=arm, -abis= -android=0 -android=21foo --source-tar=../bad --target=bad; do
+  expect_failure ./build.sh --dry-run "$bad"
+done
+expect_failure ./build.sh --dry-run --profile=cloak --profile=cloak-min
+expect_failure ./build.sh --dry-run --source-git-tag=n8.1 --source-tar=8.1
+expect_failure ./build.sh --dry-run --source-git-branch=bad.lock
+expect_failure ./build.sh --dry-run --target=aar -android=37
+./build.sh --dry-run | grep 'profile=default api=21 abis=x86 x86_64 armeabi-v7a arm64-v8a'
+./ffmpeg-android-maker.sh --dry-run | grep 'target=shared'
+./ffmpeg-android-maker-static.sh --print-config --profile=cloak | grep 'target=static profile=cloak-remux api=26 abis=armeabi-v7a arm64-v8a'
+./ffmpeg-android-maker-cmake.sh --dry-run --profile=cloak-min -abis=arm64,arm64-v8a -android=24 -opus -opus |
+  grep -E 'profile=cloak-remux-min api=24 abis=arm64-v8a$|libraries=libopus gpl=false'
+(
+  source scripts/parse-arguments.sh -all-free -opus -all-gpl -x265
+  [[ ${#EXTERNAL_LIBRARIES[@]} == 15 && $FFMPEG_GPL_ENABLED == true ]]
+)
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+cp -R build.sh scripts config "$tmp"
+cd "$tmp"
+mkdir output
+touch output/preserved
+expect_failure ./build.sh --clean-all --profile=bad
+[[ -f output/preserved ]]
+source "$root/scripts/common-functions.sh"
+curl() { return 22; }
+expect_failure downloadTarArchive demo https://example.invalid/demo.tar.gz true
+[[ ! -e demo ]]
+curl() { printf broken > "$5"; }
+expect_failure downloadTarArchive demo https://example.invalid/demo.tar.gz true
+[[ ! -e demo ]]
+mkdir demo payload
+touch payload/CMakeLists.txt
+tar czf source.tar.gz -C payload .
+curl() { cp source.tar.gz "$5"; }
+downloadTarArchive demo https://example.invalid/demo.tar.gz true
+[[ -f $SOURCES_DIR_demo/CMakeLists.txt ]]
+curl() { return 22; }
+downloadTarArchive demo https://example.invalid/demo.tar.gz true
+echo "Build interface and archive tests passed"
+
+# Exercise the real orchestration against a tiny install fixture. No NDK needed.
+export ANDROID_SDK_HOME=$tmp/sdk ANDROID_NDK_HOME=$tmp/sdk/ndk
+source scripts/export-host-variables.sh
+bin=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$HOST_TAG/bin
+mkdir -p "$bin" "$(dirname "$MAKE_EXECUTABLE")"
+echo 'Pkg.Revision = 28.2' > "$ANDROID_NDK_HOME/source.properties"
+for tool in "$MAKE_EXECUTABLE" "$bin/aarch64-linux-android26-clang" "$bin/i686-linux-android26-clang"; do
+  ln -s /usr/bin/true "$tool"
+done
+for version in 8.0 8.1.2; do
+  tree=sources/ffmpeg/ffmpeg-$version
+  mkdir -p "$tree/fftools"
+  echo main > "$tree/fftools/ffmpeg.c"
+  ln -s /usr/bin/true "$tree/configure"
+done
+cat > scripts/ffmpeg/build-static.sh <<'FIXTURE'
+[[ -z $CPPFLAGS && -z $LDFLAGS && -z $PKG_CONFIG_PATH ]]
+tree=$BUILD_DIR_FFMPEG_STATIC/build/$ANDROID_ABI
+mkdir -p "$tree/ffbuild" "$tree/libavutil" "$FFMPEG_ROOT/lib" "$FFMPEG_ROOT/include/libavutil"
+echo config > "$tree/config.h"
+echo version > "$tree/libavutil/ffversion.h"
+echo FFMPEG_CONFIGURATION=fixture > "$tree/ffbuild/config.mak"
+echo header > "$FFMPEG_ROOT/include/libavutil/avutil.h"
+echo "$SOURCES_DIR_ffmpeg" > "$FFMPEG_ROOT/lib/libavutil.a"
+echo "$ANDROID_ABI" >> "$BASE_DIR/builds"
+FIXTURE
+fixture() { LDFLAGS=-L/host CPPFLAGS=-I/host PKG_CONFIG_PATH=/host ./build.sh --target=static --profile=cloak-min "$@" > report; }
+fixture -abis=arm64
+fixture -abis=arm64,x86
+grep -q 'Reusing FFmpeg arm64-v8a' report
+[[ $(wc -l < builds) -eq 2 ]]
+echo broken > build/ffmpeg-static/arm64-v8a/lib/libavutil.a
+fixture -abis=arm64 2> checksum-warning
+grep -q 'ffmpeg-8.1.2$' output/static/lib/arm64-v8a/libavutil.a
+fixture -abis=arm64 --source-tar=8.0
+grep -q 'ffmpeg-8.0$' output/static/lib/arm64-v8a/libavutil.a
+grep -q 'ffmpeg-8.1.2$' output/static/lib/x86/libavutil.a
+[[ $(wc -l < builds) -eq 4 ]]
+echo "Cache, source selection and ABI isolation tests passed"
+
+
+# Changing profile flags invalidates FFmpeg but preserves dependencies and
+# replays their linker and configure additions, even across shell processes.
+mkdir -p sources/libopus/opus-1.6.1
+touch sources/libopus/opus-1.6.1/configure
+cat > scripts/libopus/build.sh <<'FIXTURE'
+echo archive > "$INSTALL_DIR/lib/libopus.a"
+FFMPEG_EXTRA_LD_FLAGS+=" -lm"
+EXTRA_BUILD_CONFIGURATION_FLAGS+=" --fixture"
+echo opus >> "$BASE_DIR/external-builds"
+FIXTURE
+cat >> scripts/ffmpeg/build-static.sh <<'FIXTURE'
+[[ $FFMPEG_EXTRA_LD_FLAGS == " -lm" ]]
+[[ $EXTRA_BUILD_CONFIGURATION_FLAGS == "$FFMPEG_PROFILE_CONFIGURATION_FLAGS --fixture" ]]
+FIXTURE
+fixture -abis=arm64 -opus
+./build.sh --target=static --profile=cloak -abis=arm64 -opus > report
+[[ $(wc -l < external-builds) -eq 1 ]]
+[[ $(wc -l < builds) -eq 6 ]]
+echo "External cache and flag restoration tests passed"

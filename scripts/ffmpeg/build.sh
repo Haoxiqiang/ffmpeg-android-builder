@@ -29,7 +29,9 @@ DEP_LD_FLAGS="-L${BUILD_DIR_EXTERNAL}/${ANDROID_ABI}/lib $FFMPEG_EXTRA_LD_FLAGS"
 # https://developer.android.com/guide/practices/page-sizes#compile-r27
 EXTRA_LDFLAGS="-Wl,-z,max-page-size=16384 $DEP_LD_FLAGS"
 
-./configure \
+mkdir -p "$BUILD_DIR_FFMPEG/build/$ANDROID_ABI"
+cd "$BUILD_DIR_FFMPEG/build/$ANDROID_ABI"
+"$SOURCES_DIR_ffmpeg/configure" \
   --prefix=${BUILD_DIR_FFMPEG}/${ANDROID_ABI} \
   --enable-cross-compile \
   --target-os=android \

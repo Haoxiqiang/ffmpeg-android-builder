@@ -24,14 +24,6 @@ ${CMAKE_EXECUTABLE} ../source \
  -DENABLE_CLI=OFF \
  $EXTRA_CMAKE_ARG
 
-EXTRA_SED_ARG=""
-if [[ "$OSTYPE" == "darwin"* ]]; then
-  EXTRA_SED_ARG="''"
-fi
-sed -i $EXTRA_SED_ARG 's/-lpthread/-pthread/' CMakeFiles/cli.dir/link.txt
-sed -i $EXTRA_SED_ARG 's/-lpthread/-pthread/' CMakeFiles/x265-shared.dir/link.txt
-sed -i $EXTRA_SED_ARG 's/-lpthread/-pthread/' CMakeFiles/x265-static.dir/link.txt
-
 export FFMPEG_EXTRA_LD_FLAGS="${FFMPEG_EXTRA_LD_FLAGS} -lm -lc++"
 
 ${MAKE_EXECUTABLE} -j${HOST_NPROC}

@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+# Do not inherit host SDK headers, library paths or rpaths into Android binaries.
+unset CFLAGS CXXFLAGS CPPFLAGS LDFLAGS CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH
+unset LIBRARY_PATH PKG_CONFIG_PATH PKG_CONFIG_SYSROOT_DIR
+
 function max() {
   [ $1 -ge $2 ] && echo "$1" || echo "$2"
 }

@@ -16,6 +16,8 @@ ENV ANDROID_NDK_HOME=${ANDROID_SDK_HOME}/ndk/${VERSION_NDK}
 # Installing basic software
 RUN apt-get --allow-releaseinfo-change update && apt-get install -y --no-install-recommends \
   ninja-build \
+  python3 \
+  libdigest-sha-perl \
   build-essential \
   openjdk-17-jdk-headless \
   curl \
@@ -46,4 +48,4 @@ RUN installAndroidComponent() { yes | ${ANDROID_SDK_HOME}/cmdline-tools/bin/sdkm
 
 # The command to be executed when a container is running
 # Passing additional arguments to the script is done via FAM_ARGS environment variable
-CMD cd /mnt/ffmpeg-android-maker && ./ffmpeg-android-maker.sh ${FAM_ARGS}
+CMD cd /mnt/ffmpeg-android-maker && ./build.sh ${FAM_ARGS}

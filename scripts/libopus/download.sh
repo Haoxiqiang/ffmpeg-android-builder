@@ -2,8 +2,6 @@
 
 source ${SCRIPTS_DIR}/common-functions.sh
 
-OPUS_VERSION=1.6.1
-
 downloadTarArchive \
   "libopus" \
   "https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz"

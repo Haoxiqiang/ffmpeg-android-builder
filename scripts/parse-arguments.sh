@@ -1,103 +1,86 @@
 #!/usr/bin/env bash
+# All validation happens before the build touches the workspace.
+SCRIPTS_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$SCRIPTS_DIR/../config/versions.sh"
+source "$SCRIPTS_DIR/../config/profiles.sh"
+source "$SCRIPTS_DIR/../config/libraries.sh"
 
-# This script parses arguments that were passed to ffmpeg-android-maker.sh
-# and exports a bunch of varables that are used elsewhere.
+fail() { echo "Error: $*" >&2; exit 2; }
 
-# Local variables with default values (except ABIS_TO_BUILD).
-# Can be overridden with specific arguments.
-# See the end of this file for more description.
 ABIS_TO_BUILD=()
-API_LEVEL=21
-API_LEVEL_EXPLICIT=false
-SOURCE_TYPE=TAR
-SOURCE_VALUE=8.1.2
 EXTERNAL_LIBRARIES=()
+API_LEVEL=
+SOURCE_TYPE=
+SOURCE_VALUE=
 FFMPEG_GPL_ENABLED=false
 FFMPEG_BUILD_PROFILE=
 FFMPEG_PROFILE_CONFIGURATION_FLAGS=
-CLOAK_REMUX_BASE_CONFIGURATION_FLAGS=" --disable-autodetect --enable-small --enable-version3 --disable-doc --disable-htmlpages --disable-indev=android_camera"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS=" --disable-everything"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-protocol=file,pipe"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-demuxer=aac,ac3,eac3,h264,hevc,hls,m4v,mov,mp3,mpegts"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-muxer=ipod,mov,mp4"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-parser=aac,ac3,h264,hevc,mpegaudio"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-decoder=aac,ac3,eac3,h264,hevc,mp3"
-CLOAK_REMUX_MIN_CONFIGURATION_FLAGS+=" --enable-bsf=aac_adtstoasc,h264_mp4toannexb,hevc_mp4toannexb"
-
-# All FREE libraries that are supported
-SUPPORTED_LIBRARIES_FREE=(
-  "libaom"
-  "libdav1d"
-  "libmp3lame"
-  "libopus"
-  "libtwolame"
-  "libspeex"
-  "libvpx"
-  "libwebp"
-  "libfreetype"
-  "libfribidi"
-  "mbedtls"
-  "libbluray"
-  "libxml2"
-)
-
-# All GPL libraries that are supported
-SUPPORTED_LIBRARIES_GPL=(
-  "libx264"
-  "libx265"
-)
+BUILD_TARGET=
+DRY_RUN=false
+CLEAN=
+REBUILD=
+ASM_MODE=auto
 
 for argument in "$@"; do
-  case $argument in
-  # Build for only specified ABIs (separated by comma)
-  --target-abis=* | -abis=*)
-    IFS=',' read -ra ABIS <<<"${argument#*=}"
+  value=${argument#*=}
+  case "$argument" in
+  -h|--help)
+    cat <<'HELP'
+./build.sh [--target=android|static|shared|aar] [-abis=arm64-v8a,x86_64]
+  --profile=default|cloak-remux|cloak-remux-min  -android=API
+  --source-tar=VERSION | --source-git-tag=TAG | --source-git-branch=BRANCH
+  --enable-libopus (or another supported component)  -all-free  -all-gpl
+  --dry-run | --print-config    Print configuration without building
+  --clean | --clean-all         Clean selected ABIs or all generated builds, then build
+  --rebuild=ffmpeg|jni          Force a stage to rebuild
+  --asm=auto|on|off             Static FFmpeg assembly (auto keeps safe defaults)
+HELP
+    exit 0 ;;
+  --dry-run|--print-config) DRY_RUN=true ;;
+  --clean|--clean-all) CLEAN=$argument ;;
+  --rebuild=ffmpeg|--rebuild=jni) REBUILD=$value ;;
+  --asm=on|--asm=off|--asm=auto) ASM_MODE=$value ;;
+  --target=android|--target=static|--target=shared|--target=aar)
+    [[ -z $BUILD_TARGET || $BUILD_TARGET == "$value" ]] || fail "Conflicting targets"
+    BUILD_TARGET=$value ;;
+  --target-abis=*|-abis=*)
+    [[ $value =~ ^[a-zA-Z0-9_-]+(,[a-zA-Z0-9_-]+)*$ ]] || fail "Invalid ABI list: $value"
+    IFS=',' read -ra ABIS <<<"$value"
     for abi in "${ABIS[@]}"; do
-      case $abi in
-      x86 | x86_64 | armeabi-v7a | arm64-v8a)
-        ABIS_TO_BUILD+=("$abi")
-        ;;
-      arm)
-        ABIS_TO_BUILD+=("armeabi-v7a")
-        ;;
-      arm64)
-        ABIS_TO_BUILD+=("arm64-v8a")
-        ;;
-      *)
-        echo "Unknown ABI: $abi"
-        ;;
+      case "$abi" in
+        arm) abi=armeabi-v7a ;;
+        arm64) abi=arm64-v8a ;;
+        x86|x86_64|arm64-v8a|armeabi-v7a) ;;
+        *) fail "Unknown ABI: $abi" ;;
       esac
-    done
-    ;;
-  # Use this value as Android platform version during compilation.
-  --android-api-level=* | -android=*)
-    API_LEVEL="${argument#*=}"
-    API_LEVEL_EXPLICIT=true
-    ;;
-  --profile=cloak-remux | --profile=cloak)
-    FFMPEG_BUILD_PROFILE=cloak-remux
-    FFMPEG_PROFILE_CONFIGURATION_FLAGS+="$CLOAK_REMUX_BASE_CONFIGURATION_FLAGS"
-    ;;
-  --profile=cloak-remux-min | --profile=cloak-min)
-    FFMPEG_BUILD_PROFILE=cloak-remux-min
-    FFMPEG_PROFILE_CONFIGURATION_FLAGS+="$CLOAK_REMUX_BASE_CONFIGURATION_FLAGS$CLOAK_REMUX_MIN_CONFIGURATION_FLAGS"
-    ;;
-  # Checkout the particular tag in the FFmpeg's git repository
-  --source-git-tag=*)
-    SOURCE_TYPE=GIT_TAG
-    SOURCE_VALUE="${argument#*=}"
-    ;;
-  # Checkout the particular branch in the FFmpeg's git repository
-  --source-git-branch=*)
-    SOURCE_TYPE=GIT_BRANCH
-    SOURCE_VALUE="${argument#*=}"
-    ;;
-  # Download the particular tar archive by its version
-  --source-tar=*)
-    SOURCE_TYPE=TAR
-    SOURCE_VALUE="${argument#*=}"
-    ;;
-  # Arguments below enable certain external libraries to build into FFmpeg
+      [[ " ${ABIS_TO_BUILD[*]} " == *" $abi "* ]] || ABIS_TO_BUILD+=("$abi")
+    done ;;
+  --android-api-level=*|-android=*)
+    [[ $value =~ ^[2-9][0-9]$ && $value -ge 21 ]] || fail "Invalid Android API: $value"
+    API_LEVEL=$value ;;
+  --profile=*)
+    case "$value" in
+      cloak) value=cloak-remux ;;
+      cloak-min) value=cloak-remux-min ;;
+      default|cloak-remux|cloak-remux-min) ;;
+      *) fail "Unknown profile: $value" ;;
+    esac
+    [[ -z $FFMPEG_BUILD_PROFILE || $FFMPEG_BUILD_PROFILE == "$value" ]] || fail "Conflicting profiles"
+    FFMPEG_BUILD_PROFILE=$value ;;
+  --source-tar=*|--source-git-tag=*|--source-git-branch=*)
+    [[ -z $SOURCE_TYPE ]] || fail "Specify only one FFmpeg source"
+    [[ $value =~ ^[a-zA-Z0-9_][a-zA-Z0-9._/+~-]*$ && $value != *..* ]] || fail "Invalid source: $value"
+    case "$argument" in
+      --source-tar=*)
+        [[ $value =~ ^[0-9]+(\.[0-9]+)+$ ]] || fail "Invalid release: $value"
+        SOURCE_TYPE=TAR ;;
+      --source-git-tag=*) SOURCE_TYPE=GIT_TAG ;;
+      --source-git-branch=*) SOURCE_TYPE=GIT_BRANCH ;;
+    esac
+    if [[ $SOURCE_TYPE != TAR ]]; then
+      git check-ref-format "refs/heads/$value" || fail "Invalid Git ref: $value"
+    fi
+    SOURCE_VALUE=$value ;;
   --enable-libaom | -aom)
     EXTERNAL_LIBRARIES+=("libaom")
     ;;
@@ -141,53 +124,44 @@ for argument in "$@"; do
     ;;
   --enable-libbluray | -bluray)
     EXTERNAL_LIBRARIES+=("libbluray")
-    ;; 
+    ;;
   --enable-libxml2 | -xml2)
     EXTERNAL_LIBRARIES+=("libxml2")
     ;;
-  --enable-all-free | -all-free)
-    EXTERNAL_LIBRARIES+=" ${SUPPORTED_LIBRARIES_FREE[@]}"
-    ;;
-  --enable-all-gpl | -all-gpl)
-    EXTERNAL_LIBRARIES+=" ${SUPPORTED_LIBRARIES_GPL[@]}"
-    FFMPEG_GPL_ENABLED=true
-    ;;
-  *)
-    echo "Unknown argument $argument"
-    ;;
+  --enable-all-free|-all-free) EXTERNAL_LIBRARIES+=("${SUPPORTED_LIBRARIES_FREE[@]}") ;;
+  --enable-all-gpl|-all-gpl)
+    EXTERNAL_LIBRARIES+=("${SUPPORTED_LIBRARIES_GPL[@]}")
+    FFMPEG_GPL_ENABLED=true ;;
+  *) fail "Unknown argument: $argument" ;;
   esac
-  shift
 done
 
-# if ABIS_TO_BUILD list is empty, then fill it with all supported ABIs
-# The x86 is the first, because it is more likely to have Text Relocations.
-# In this case the rest ABIs will not be assembled at all.
-if [ ${#ABIS_TO_BUILD[@]} -eq 0 ]; then
-  if [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ] || [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux-min" ]; then
-    ABIS_TO_BUILD=("armeabi-v7a" "arm64-v8a")
-  else
-    ABIS_TO_BUILD=("x86" "x86_64" "armeabi-v7a" "arm64-v8a")
+requested=("${EXTERNAL_LIBRARIES[@]}")
+EXTERNAL_LIBRARIES=()
+for library in "${requested[@]}"; do
+  [[ " ${EXTERNAL_LIBRARIES[*]} " == *" $library "* ]] || EXTERNAL_LIBRARIES+=("$library")
+done
+BUILD_TARGET=${BUILD_TARGET:-android}
+FFMPEG_BUILD_PROFILE=${FFMPEG_BUILD_PROFILE:-default}
+if [[ $FFMPEG_BUILD_PROFILE == default ]]; then
+  API_LEVEL=${API_LEVEL:-21}
+  if (( ! ${#ABIS_TO_BUILD[@]} )); then ABIS_TO_BUILD=(x86 x86_64 armeabi-v7a arm64-v8a); fi
+else
+  API_LEVEL=${API_LEVEL:-26}
+  if (( ! ${#ABIS_TO_BUILD[@]} )); then ABIS_TO_BUILD=(armeabi-v7a arm64-v8a); fi
+  FFMPEG_PROFILE_CONFIGURATION_FLAGS=$CLOAK_REMUX_BASE_CONFIGURATION_FLAGS
+  if [[ $FFMPEG_BUILD_PROFILE == cloak-remux-min ]]; then
+    FFMPEG_PROFILE_CONFIGURATION_FLAGS+=$CLOAK_REMUX_MIN_CONFIGURATION_FLAGS
   fi
 fi
-
-if { [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux" ] || [ "$FFMPEG_BUILD_PROFILE" = "cloak-remux-min" ]; } && [ "$API_LEVEL_EXPLICIT" = false ]; then
-  API_LEVEL=26
+if [[ $BUILD_TARGET == shared || $BUILD_TARGET == static ]]; then
+  [[ $REBUILD != jni ]] || fail "JNI requires android or aar"
 fi
-# The FFmpeg will be build for ABIs in this list
-export FFMPEG_ABIS_TO_BUILD=${ABIS_TO_BUILD[@]}
-
-# Saving the information FFmpeg's source code downloading
-export FFMPEG_SOURCE_TYPE=$SOURCE_TYPE
-export FFMPEG_SOURCE_VALUE=$SOURCE_VALUE
-
-# Optional build profile selected by the command line.
-export FFMPEG_BUILD_PROFILE=$FFMPEG_BUILD_PROFILE
-export FFMPEG_PROFILE_CONFIGURATION_FLAGS=$FFMPEG_PROFILE_CONFIGURATION_FLAGS
-
-# A list of external libraries to build into the FFmpeg
-# Elements from this list are used for strings substitution
-export FFMPEG_EXTERNAL_LIBRARIES=${EXTERNAL_LIBRARIES[@]}
-
-# Desired Android API level to use during compilation
-# Will be replaced with 21 for 64bit ABIs if the value is less than 21
-export DESIRED_ANDROID_API_LEVEL=${API_LEVEL}
+[[ $BUILD_TARGET != aar || $API_LEVEL -le 36 ]] || fail "AAR API exceeds compileSdk 36"
+[[ $BUILD_TARGET != shared || $ASM_MODE == auto ]] || fail "--asm only applies to static FFmpeg"
+export FFMPEG_ABIS_TO_BUILD="${ABIS_TO_BUILD[*]}"
+export FFMPEG_EXTERNAL_LIBRARIES="${EXTERNAL_LIBRARIES[*]}"
+export FFMPEG_SOURCE_TYPE=${SOURCE_TYPE:-TAR}
+export FFMPEG_SOURCE_VALUE=${SOURCE_VALUE:-$FFMPEG_VERSION}
+export FFMPEG_BUILD_PROFILE FFMPEG_PROFILE_CONFIGURATION_FLAGS FFMPEG_GPL_ENABLED
+export DESIRED_ANDROID_API_LEVEL=$API_LEVEL
