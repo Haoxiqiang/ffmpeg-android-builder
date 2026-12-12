@@ -34,6 +34,16 @@ class InstrumentationTests(unittest.TestCase):
         self.assertEqual(self.replay('regression', metrics)[0], 'FAIL')
         self.assertEqual(self.replay('regression', dict(media3_clock_p95_ms=25))[0], 'FAIL')
 
+    def test_surface_control_requires_all_windows(self):
+        fields = dict(surface_frames=120, surface_fence_growth=0,
+                      **{f'surface_fences_{i}': 7 for i in (0, 40, 80, 120)})
+        self.assertEqual(self.replay('surface-cpu', fields)[0], 'PASS')
+        fields['surface_fence_growth'] = 40
+        self.assertEqual(self.replay('surface-cpu', fields)[0], 'FAIL')
+        fields['surface_fence_growth'] = 0
+        del fields['surface_fences_40']
+        self.assertEqual(self.replay('surface-cpu', fields)[0], 'FAIL')
+
     def test_quick_cannot_satisfy_soak(self):
         fields = dict(media3_clock_p95_ms=28, media3_player_cycles=2, media3_seek_count=4,
                       media3_lifecycle_cycles=2, media3_surface_cycles=2, media3_playback_ms=30000)

@@ -66,6 +66,17 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             finish(code, result);
             return;
         }
+        if ("surface-cpu".equals(suite)) {
+            try {
+                SurfaceProbe.run(this, result);
+                result.putString("summary", "PASS");
+                finish(RESULT_OK, result);
+            } catch (Exception | AssertionError error) {
+                result.putString("summary", "FAIL " + error);
+                finish(RESULT_FAILED, result);
+            }
+            return;
+        }
         boolean jni = "jni-soak".equals(suite) || "jni-quick".equals(suite);
         if (!benchmark && !"benchmark-long".equals(suite) && !jni) {
             result.putString("media3_renderer", useGl ? "gles" : "cpu");

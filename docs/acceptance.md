@@ -40,6 +40,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | 套件 | 实际执行内容 |
 | --- | --- |
 | daily | 功能回归、播放短测和 JNI 短测，使用已有 APK |
+| surface | 独立检查 CPU 绘制时的同步文件增长，不启动播放器 |
 | static | ELF 校验器、构建参数、下载和缓存测试 |
 | smoke | Gradle 构建 SDK、发布到本地 Maven、生成两个 APK，运行 JNI、转换、播放回归 |
 | package | API 基线、NDK C 链接、独立 Maven 消费工程，最小配置另查组件和头文件 |
@@ -106,6 +107,22 @@ python3 tools/verify/run.py compare "$before" "$after"
 用例组合和阈值见 [suites.json](../tests/acceptance/suites.json) 和
 [thresholds.json](../tests/acceptance/thresholds.json)。替换素材后检查实际内容并更新
 [fixtures.json](../tests/acceptance/fixtures.json)。设备端同时检查源码样本与 APK 条目。
+
+## CPU 播放时文件描述符持续增长
+
+使用同一台设备和同一套 APK 做对照。测试用的空 Activity 只在 debug 版本注册。
+
+```bash
+python3 tools/verify/run.py run --suite surface --serial "$ANDROID_SERIAL" --force
+python3 tools/verify/run.py run --case device.playback-quick --renderer cpu --serial "$ANDROID_SERIAL" --force
+python3 tools/verify/run.py run --case device.playback-quick --renderer gles --serial "$ANDROID_SERIAL" --force
+```
+
+`surface` 通过 Android 的 `SurfaceHolder.lockCanvas()` 交替绘制两种纯色。
+预热 10 帧后，每 40 帧统计一次进程持有的 `sync_file`，共测 120 帧。
+连续三个窗口各增加至少 20 个时判定失败。播放短测同时记录总 FD 和同步文件的起止数量。
+如果纯色对照也持续增长，先对比系统镜像和图形后端。对照结果不豁免播放失败，
+GLES 通过也不能代替 CPU 验收。
 
 ## JNI 资源基线
 

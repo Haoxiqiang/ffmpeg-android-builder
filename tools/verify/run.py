@@ -252,7 +252,7 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
-    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {'device.ktx', 'device.playback-matrix'}
+    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {'device.ktx', 'device.playback-matrix', 'device.surface-cpu'}
     bounded = bool(cases) and set(cases) <= short_cases
     # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.
     budget = 240 if set(cases) <= PROFILE_CASES else DAILY_SECONDS

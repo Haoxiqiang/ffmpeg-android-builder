@@ -305,7 +305,12 @@ final class Media3Regression implements AnalyticsListener {
                 String[] tasks = new File("/proc/self/task").list();
                 check(files != null && tasks != null, "Cannot sample playback process");
                 int count = files.length;
-                if (lastFd < 0) result.putInt("media3_fd_start", count);
+                int fences = SurfaceProbe.fences();
+                if (lastFd < 0) {
+                    result.putInt("media3_fd_start", count);
+                    result.putInt("media3_fences_start", fences);
+                }
+                result.putInt("media3_fences", fences);
                 result.putInt("media3_fd", count);
                 result.putInt("media3_fd_peak", Math.max(count, result.getInt("media3_fd_peak")));
                 result.putInt("media3_threads", tasks.length);

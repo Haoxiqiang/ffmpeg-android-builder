@@ -121,7 +121,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual([s['commands'] for s in samples], [0, 50, 100])
 
     def test_short_cases_share_budget_even_when_selected_directly(self):
-        for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx',
+        for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx', 'device.surface-cpu',
                      'device.regression', 'device.playback-quick', 'device.playback-soak'):
             with self.subTest(case=case), patch.object(runner, 'execute', return_value=(
                     'FAIL', 'fixture', {})) as execute:
