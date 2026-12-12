@@ -1,0 +1,97 @@
+# Android build and runtime measurements
+
+Run from the repository root with the [Android toolchain](build-flow.md#environment).
+Use the same NDK, ABI, API, profile and input clips throughout a comparison.
+
+## Rebuild or reuse
+
+```bash
+python3 tools/verify/cache.py
+./build.sh --profile=cloak-remux-min -abis=arm64-v8a --ccache --rebuild=ffmpeg
+ccache -s
+```
+
+The cache report sums logical file sizes in the current checkout by ABI and
+stage. It excludes source trees, exported copies, Gradle, ccache and separate
+checkouts. Use `--json` for bytes. To drop inactive entries for a configuration,
+build it with `--cache-keep=0`. The default keeps two inactive builds per stage.
+
+`--ccache` requires the ccache executable on PATH. It wraps FFmpeg C and
+CMake JNI compilation. A native cache hit skips compilation entirely. To
+measure object reuse, repeat the forced build above and compare the change in
+ccache hits. Use a dedicated `CCACHE_DIR` for isolated measurements.
+
+## Compare arm64 variants
+
+```bash
+./build.sh --profile=cloak-remux-min -abis=arm64-v8a --asm=off
+./android/gradlew -p android -PffmpegPrebuilt=true -PffmpegProfile=cloak-remux-min \
+  -PffmpegAbis=arm64-v8a :app:assembleDebug :app:assembleDebugAndroidTest
+./tools/verify/device.sh
+./tools/verify/benchmark.sh
+```
+
+Use a single test device or set `ANDROID_SERIAL`. Repeat all four commands
+with one change at a time. Save `output/android/arm64-v8a/manifest.json` and
+the device results before switching. Gradle prebuilt mode preserves the
+selected native options.
+
+| Option | What changes |
+| --- | --- |
+| `--asm=on` | Enable assembly, including arm64 NEON. Check playback and conversions on the target device. |
+| `--compact-jni` | Limit exports to JNI, the wrapper version and FFmpeg API prefixes. Enable section GC and safe identical code folding. Check any custom native consumers for hidden symbols. |
+| `--thin-lto` | Recompile FFmpeg and the JNI bridge with LLVM ThinLTO. Compare link time and stripped size. |
+
+The last two options apply only to Android and AAR builds. All three are
+opt-in. Use `sizeBytes` for the stripped core library and `timings` for
+the per-stage build time. Record `cache` alongside timings to distinguish
+cold builds from restored artifacts.
+
+The Android SDK workflow uploads `benchmark.txt` and the matching x86_64
+manifest as `benchmark-<profile>-api35-x86_64`. CI checks for successful
+workloads. Timings are diagnostic because runner load varies.
+
+The benchmark uses the sample's one-second H.264/AAC remux with faststart
+and Opus-to-AAC conversion (128 kb/s, 44.1 kHz stereo). Each workload runs
+two warmups and eleven measured calls. It reports median wall time and
+process CPU time in milliseconds plus peak process RSS from procfs when
+available. CPU time includes all threads and may be coarse. File I/O is
+included. Run after compilation finishes and repeat on a physical device
+before choosing defaults. These timings do not measure energy consumption.
+
+## Measured arm64 size
+
+FFmpeg 9.1, `cloak-remux-min`, API 26, NDK 28.2.13676358, no external libraries.
+The counts below use `llvm-nm -D --defined-only` on the stripped core library.
+
+| Options | Bytes | Exported symbols |
+| --- | ---: | ---: |
+| Defaults | 4,325,232 | 2,886 |
+| `--asm=on` | 4,710,744 | 4,295 |
+| `--thin-lto` | 4,321,120 | 2,886 |
+| `--compact-jni` | 4,171,840 | 1,185 |
+| `--thin-lto --compact-jni` | 4,036,144 | 1,185 |
+
+Compact exports account for most of the size reduction. Both compact variants
+passed the sample's Media3 and JNI tests on arm64. They hide symbols, so
+test native callers before distributing them. In a separate forced rebuild
+with ccache 4.14.4, all 488 cacheable compiler calls hit. That count excludes
+configure probes and the final link.
+
+## ARM64 assembly comparison
+
+Each value is the median of three runs after compilation finished on a
+four-core Pixel 10a AVD (API 37, 16 KiB pages, host GPU).
+
+| Workload | Default | Assembly enabled |
+| --- | ---: | ---: |
+| MP4 remux | 3.10 ms | 3.14 ms |
+| Opus to AAC | 11.07 ms | 11.36 ms |
+| Process peak RSS | 151,888 KiB | 151,920 KiB |
+
+The ranges overlap for both workloads. Assembly added 385,512 bytes without
+a clear speedup in these short tests. Keep it opt-in pending measurements
+with longer inputs on physical devices. Media3 timing is sensitive to host
+load. The minimum profile exceeded 100 ms P95 drift twice on a busy two-core
+emulator and reached the 100 ms limit on its first four-core run. After compilation finished,
+the same APK measured 28 ms on four cores.

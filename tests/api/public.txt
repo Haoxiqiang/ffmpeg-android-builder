@@ -1,0 +1,61 @@
+# ffmpeg
+public final class com.haoxiqiang.ffmpeg.FFmpeg {
+  public static final int RESULT_INVALID_ARGUMENT = -22;
+  public static final int RESULT_OUT_OF_MEMORY = -12;
+  public static final int RESULT_CANCELLED = -125;
+  public static native java.lang.String version();
+  public static int execute(java.lang.String[]);
+  public static void setLogCallback(com.haoxiqiang.ffmpeg.FFmpeg$LogCallback);
+  public static void setProgressCallback(com.haoxiqiang.ffmpeg.FFmpeg$ProgressCallback);
+  public static void cancel();
+  public static com.haoxiqiang.ffmpeg.FFmpeg$Result executeWithOutput(java.lang.String[]);
+  public static com.haoxiqiang.ffmpeg.FFmpeg$Session createSession(java.lang.String[]);
+}
+public interface com.haoxiqiang.ffmpeg.FFmpeg$LogCallback {
+  public abstract void onLog(int, java.lang.String);
+}
+public interface com.haoxiqiang.ffmpeg.FFmpeg$ProgressCallback {
+  public abstract void onProgress(java.lang.String, java.lang.String);
+}
+public final class com.haoxiqiang.ffmpeg.FFmpeg$Result {
+  public final int exitCode;
+  public final java.lang.String output;
+}
+public final class com.haoxiqiang.ffmpeg.FFmpeg$Session {
+  public void setLogCallback(com.haoxiqiang.ffmpeg.FFmpeg$LogCallback);
+  public void setProgressCallback(com.haoxiqiang.ffmpeg.FFmpeg$ProgressCallback);
+  public void cancel();
+  public com.haoxiqiang.ffmpeg.FFmpeg$Result execute();
+}
+
+# ffmpeg-media3
+public final class com.haoxiqiang.ffmpeg.media3.DecoderMode extends java.lang.Enum<com.haoxiqiang.ffmpeg.media3.DecoderMode> {
+  public static final com.haoxiqiang.ffmpeg.media3.DecoderMode SYSTEM_ONLY;
+  public static final com.haoxiqiang.ffmpeg.media3.DecoderMode PREFER_SYSTEM;
+  public static final com.haoxiqiang.ffmpeg.media3.DecoderMode PREFER_FFMPEG;
+  public static final com.haoxiqiang.ffmpeg.media3.DecoderMode FFMPEG_ONLY;
+  public static com.haoxiqiang.ffmpeg.media3.DecoderMode[] values();
+  public static com.haoxiqiang.ffmpeg.media3.DecoderMode valueOf(java.lang.String);
+}
+public final class com.haoxiqiang.ffmpeg.media3.FfmpegAudioRenderer extends androidx.media3.exoplayer.audio.DecoderAudioRenderer<com.haoxiqiang.ffmpeg.media3.FfmpegAudioDecoder> {
+  public com.haoxiqiang.ffmpeg.media3.FfmpegAudioRenderer(android.os.Handler, androidx.media3.exoplayer.audio.AudioRendererEventListener, androidx.media3.exoplayer.audio.AudioSink);
+  public java.lang.String getName();
+  public int supportsMixedMimeTypeAdaptation();
+}
+public final class com.haoxiqiang.ffmpeg.media3.FfmpegDecoderException extends androidx.media3.decoder.DecoderException {
+}
+public final class com.haoxiqiang.ffmpeg.media3.FfmpegLibrary {
+  public static boolean isAvailable();
+  public static java.lang.String getVersion();
+  public static int getInputBufferPaddingSize();
+  public static boolean supportsFormat(java.lang.String);
+}
+public final class com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory extends androidx.media3.exoplayer.DefaultRenderersFactory {
+  public com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory(android.content.Context);
+  public com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory setDecoderMode(com.haoxiqiang.ffmpeg.media3.DecoderMode);
+}
+public final class com.haoxiqiang.ffmpeg.media3.FfmpegVideoRenderer extends androidx.media3.exoplayer.video.DecoderVideoRenderer {
+  public com.haoxiqiang.ffmpeg.media3.FfmpegVideoRenderer(long, android.os.Handler, androidx.media3.exoplayer.video.VideoRendererEventListener, int);
+  public java.lang.String getName();
+  public int supportsFormat(androidx.media3.common.Format);
+}

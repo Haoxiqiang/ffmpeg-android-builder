@@ -64,9 +64,13 @@ jobs:
             -PffmpegAbis="${{ matrix.abis }}" -PffmpegProfile="${{ matrix.profile }}" \
             :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository \
             :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Check core and Media3 public Java APIs
+        run: python3 tests/api/check.py
       - name: Verify minimum profile features
         if: matrix.profile == 'cloak-remux-min'
-        run: bash tests/shell/min-profile.sh x86_64 armeabi-v7a arm64-v8a
+        run: |
+          bash tests/shell/min-profile.sh x86_64 armeabi-v7a arm64-v8a
+          bash tests/shell/media3-headers.sh arm64-v8a
       - name: Verify independent Maven consumption
         working-directory: android
         run: |
@@ -92,13 +96,22 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: ./tools/verify/device.sh
+          script: |
+            ./tools/verify/device.sh 35 x86_64
+            ./tools/verify/benchmark.sh > benchmark.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ matrix.profile }}-api35-x86_64
+          if-no-files-found: error
+          path: |
+            benchmark.txt
+            output/android/x86_64/manifest.json
       - name: Reuse debug APKs on minimum API ${{ matrix.min_api }} (${{ matrix.min_arch }})
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         timeout-minutes: 20
         uses: reactivecircus/android-emulator-runner@v2
         with:
           avd-name: minimum-api-${{ matrix.min_api }}
           api-level: ${{ matrix.min_api }}
           arch: ${{ matrix.min_arch }}
-          script: ./tools/verify/device.sh
+          script: ./tools/verify/device.sh ${{ matrix.min_api }} ${{ matrix.min_arch }}

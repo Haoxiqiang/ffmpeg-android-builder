@@ -26,15 +26,37 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     private static final int RESULT_OK = 0;
     private static final int RESULT_FAILED = 1;
 
+    private boolean benchmark;
+
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
+        benchmark = arguments != null && "true".equals(arguments.getString("benchmark"));
         start();
     }
 
     @Override
     public void onStart() {
         Bundle result = new Bundle();
+        if (benchmark) {
+            try {
+                File video = copyAsset("video.mp4");
+                File audio = copyAsset("audio.m4a");
+                File target = new File(getTargetContext().getCacheDir(), "bench.mp4");
+                result.putString("version", FFmpeg.version());
+                measure(result, "remux", new String[]{"-y", "-i", video.getPath(), "-i",
+                        audio.getPath(), "-map", "0:v", "-map", "1:a", "-c", "copy",
+                        "-movflags", "+faststart", target.getPath()});
+                measure(result, "aac", SampleMedia.opusArgs(getTargetContext(), false));
+                reportPeakMemory(result);
+                result.putString("summary", "PASS");
+                finish(RESULT_OK, result);
+            } catch (IOException | RuntimeException | LinkageError error) {
+                result.putString("summary", "FAIL " + error);
+                finish(RESULT_FAILED, result);
+            }
+            return;
+        }
         int failures = 0;
 
         failures += runVersionApiTest(result);
@@ -83,6 +105,30 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         result.putString("summary", failures == 0 ? "PASS" : "FAIL");
         result.putInt("failures", failures);
         finish(failures == 0 ? RESULT_OK : RESULT_FAILED, result);
+    }
+
+    // Exclude asset extraction and two warmups. Keep I/O in each measurement.
+    private void measure(Bundle result, String name, String[] args) throws IOException {
+        long[] elapsed = new long[11];
+        long[] cpu = new long[elapsed.length];
+        File output = new File(args[args.length - 1]);
+        for (int i = -2; i < elapsed.length; ++i) {
+            if (output.exists() && !output.delete()) throw new IOException("Cannot clear " + output);
+            long startCpu = android.os.Process.getElapsedCpuTime();
+            long start = System.nanoTime();
+            int code = FFmpeg.execute(args);
+            long nanos = System.nanoTime() - start;
+            long cpuMs = android.os.Process.getElapsedCpuTime() - startCpu;
+            if (code != 0 || output.length() == 0) throw new IOException(name + " exit " + code);
+            if (i >= 0) {
+                elapsed[i] = nanos;
+                cpu[i] = cpuMs;
+            }
+        }
+        java.util.Arrays.sort(elapsed);
+        java.util.Arrays.sort(cpu);
+        result.putDouble(name + "_median_ms", elapsed[elapsed.length / 2] / 1e6);
+        result.putLong(name + "_median_cpu_ms", cpu[cpu.length / 2]);
     }
 
     // High-water mark for this process through the conversions, before playback.
