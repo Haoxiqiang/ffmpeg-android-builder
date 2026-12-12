@@ -32,6 +32,8 @@ class DeviceCases(unittest.TestCase):
         os.environ.pop('FFMPEG_RELEASE_SERIAL', None)
         self.abi = 'arm64-v8a'
         self.qemu = '0'
+        self.cpu = '0-3'
+        self.gpu = 'GLES: host'
         self.getconf = True
         self.devices = ['emulator-5554']
         self.opts = dict(suite='regression', abi=['x86_64', 'arm64-v8a'], api=21,
@@ -79,6 +81,10 @@ class DeviceCases(unittest.TestCase):
             return '16384'
         if args == ('adb', 'shell', 'cat', '/proc/self/smaps'):
             return 'KernelPageSize:        4 kB'
+        if args == ('adb', 'shell', 'cat', '/sys/devices/system/cpu/possible'):
+            return self.cpu
+        if args == ('adb', 'shell', 'dumpsys', 'SurfaceFlinger'):
+            return self.gpu
         self.fail(f'unexpected probe {args}')
 
     def snapshot(self, **changes):
@@ -92,6 +98,17 @@ class DeviceCases(unittest.TestCase):
             self.assertEqual(cpu['command'][-2:], [case.split('.')[1], 'cpu'])
             self.assertEqual(gl['command'][-2:], [case.split('.')[1], 'gles'])
             self.assertNotEqual(cpu, gl)
+
+    def test_emulator_configuration(self):
+        initial = self.snapshot()
+        self.cpu = '0-1'
+        self.assertNotEqual(initial, self.snapshot())
+        self.cpu = '0-3'
+        self.gpu = 'GLES: swiftshader'
+        self.assertNotEqual(initial, self.snapshot())
+        self.gpu = 'unavailable'
+        with self.assertRaises(cases.Blocked):
+            self.snapshot()
 
     def test_page_size_fallback(self):
         self.getconf = False

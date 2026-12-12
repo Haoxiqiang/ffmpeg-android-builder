@@ -47,6 +47,7 @@ python3 tools/verify/run.py compare "$before" "$after"
 
 - 只复用同一用例、输入指纹相同且原始日志、结果和输入快照校验通过的 PASS。
 - APK 或测试 APK、原生库、样本、设备系统、页大小及用例规则变化会使对应设备记录失效。
+  模拟器还核对 CPU 编号范围和 SurfaceFlinger 报告的 GLES 信息。
 - 强制复测一旦开始，旧通过记录即失效。FAIL、BLOCKED 和 INTERRUPTED 均返回非零退出码。
 - Gradle 构建始终进入原有增量构建逻辑。性能和长稳每次重跑，中断的播放时长不累计。
 - CI 上传运行记录。跨主机复用需要同一可信归档和相同输入，不自动导入 PR 产物。

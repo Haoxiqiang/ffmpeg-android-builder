@@ -77,6 +77,14 @@ def device(options):
         raise Blocked('Incomplete device identity')
     info['id'] = hashlib.sha256(serial.encode()).hexdigest()
     info['emulator'] = serial.startswith('emulator-') or props.get('ro.kernel.qemu') == '1' or props.get('ro.boot.qemu') == '1'
+    if info['emulator']:
+        # The same AVD and adb serial can boot with different GPU and CPU settings.
+        cpu = probe('adb', 'shell', 'cat', '/sys/devices/system/cpu/possible')
+        compositor = probe('adb', 'shell', 'dumpsys', 'SurfaceFlinger')
+        gpu = re.search(r'^\s*GLES:\s*(\S[^\r\n]*)', compositor, re.M)
+        if not re.fullmatch(r'[0-9,-]+', cpu) or not gpu:
+            raise Blocked('Incomplete emulator CPU/GPU identity')
+        info.update(cpu=cpu, gpu=gpu[1].strip())
     if options['suite'] == 'release' and (info['emulator'] or info['abi'] != 'arm64-v8a'
                                           or serial != os.getenv('FFMPEG_RELEASE_SERIAL')):
         raise Blocked('Release requires the designated physical ARM64 device')
