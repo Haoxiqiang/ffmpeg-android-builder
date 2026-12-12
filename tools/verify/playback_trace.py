@@ -1,4 +1,5 @@
 """Capture Android Perfetto app slices and summarize the steady playback interval."""
+from bisect import bisect_right
 from collections import defaultdict
 from contextlib import contextmanager
 import math
@@ -88,7 +89,44 @@ def slices(events, pids):
     return spans
 
 
-def summarize(spans, renderer, rendered, rotated=False):
+def drop_events(sections, presentation, begin, expected):
+    """Match counter updates with the last completed presentation, without implying causality."""
+    rows = []
+    previous = lock = pending_lock = None
+    # The decoder worker waits independently of the render thread.
+    waits = sorted((start, stop) for name, start, stop in sections if name == 'waitForBuffer')
+    starts = [start for start, _ in waits]
+    total = 0
+    for name, start, stop in sorted(sections, key=lambda s: s[2]):
+        if name == 'lockWindow':
+            pending_lock = (start, stop)
+        elif name == presentation:
+            previous = (start, stop)
+            lock = None
+            if pending_lock and start <= pending_lock[0] <= pending_lock[1] <= stop:
+                lock = (pending_lock[1] - pending_lock[0]) / 1e6
+            pending_lock = None
+        elif name.startswith('drop:'):
+            fields = name.split(':')[1:]
+            if len(fields) != 2 or not all(v.isdecimal() for v in fields):
+                raise ValueError('Invalid drop marker')
+            inputs, decoded = map(int, fields)
+            total += inputs + decoded
+            if previous and previous[1] > start:
+                raise ValueError('Overlapping presentation and drop')
+            index = bisect_right(starts, start) - 1
+            waiting = index >= 0 and start < waits[index][1]
+            rows.append(dict(at_ms=(start - begin) / 1e6, inputs=inputs, decoder=decoded,
+                             output_wait_ms=(start - starts[index]) / 1e6 if waiting else None,
+                             gap_ms=(start - previous[1]) / 1e6 if previous else None,
+                             post_ms=(previous[1] - previous[0]) / 1e6 if previous else None,
+                             lock_ms=lock))
+    if total != expected:
+        raise ValueError(f'Trace drops ({total}) disagree with Media3 ({expected})')
+    return rows
+
+
+def summarize(spans, renderer, rendered, rotated=False, dropped=None):
     windows = [s for s in spans if s[1] == WINDOW]
     if len(windows) != 1 or windows[0][3] - windows[0][2] < 30_000_000_000:
         raise ValueError('Expected one complete 30 s playback window')
@@ -98,6 +136,7 @@ def summarize(spans, renderer, rendered, rotated=False):
     copy = 'rotateRGBA' if rotated else 'copyRGBA'
     window_stages = ('lockWindow', copy, 'unlockAndPost') if renderer == 'cpu' else ()
     samples = {name: [] for name in (*COMMON, *stages, *window_stages, 'waitForBuffer')}
+    sections = []
     for owner, name, start, stop in spans:
         if owner != pid or not begin <= start <= stop <= end:
             continue
@@ -107,6 +146,8 @@ def summarize(spans, renderer, rendered, rotated=False):
             raise ValueError('Mixed renderer paths')
         if name in samples:
             samples[name].append(stop - start)
+        if name in (stages[1], 'lockWindow', 'waitForBuffer') or name.startswith('drop:'):
+            sections.append((name, start, stop))
     if any(not samples[name] for name in (*COMMON, *stages)):
         raise ValueError('Missing decoder or renderer samples')
     # Media3 reads counters just inside the window, one frame can straddle either edge.
@@ -118,6 +159,8 @@ def summarize(spans, renderer, rendered, rotated=False):
         if not samples[name] or abs(len(samples[name]) - rendered) > 2:
             raise ValueError('Window stage count disagrees with Media3: ' + name)
     metrics = {'window_ms': (end - begin) / 1e6}
+    if dropped is not None:
+        metrics['drop_events'] = drop_events(sections, stages[1], begin, dropped)
     for name, values in samples.items():
         ordered = sorted(values)
         metrics[name + '_count'] = len(ordered)

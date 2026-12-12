@@ -8,6 +8,34 @@ import playback_trace as trace
 
 
 class PlaybackTraceTests(unittest.TestCase):
+    def test_drop_updates_use_last_completed_presentation(self):
+        sections = [('drop:0:1', 1, 2), ('postRGBA', 3, 10), ('lockWindow', 4, 9),
+                    ('drop:2:3', 11, 12), ('drop:0:1', 14, 15),
+                    ('postRGBA', 16, 18), ('drop:0:1', 19, 20), ('waitForBuffer', 5, 14)]
+        rows = trace.drop_events([(name, a * 10**6, b * 10**6) for name, a, b in sections],
+                                 'postRGBA', 10**6, 8)
+        self.assertEqual(len(rows), 4)
+        self.assertIsNone(rows[0]['post_ms'])
+        self.assertIsNone(rows[0]['gap_ms'])
+        self.assertEqual(rows[1], dict(at_ms=10, inputs=2, decoder=3, post_ms=7, lock_ms=5,
+                                      gap_ms=1, output_wait_ms=6))
+        self.assertIsNone(rows[2]['output_wait_ms'])
+        self.assertEqual(rows[2]['gap_ms'], 4)
+        self.assertIsNone(rows[3]['lock_ms'])
+
+    def test_drop_markers_match_media3_and_window(self):
+        spans = self.spans('gles') + [(11, 'drop:1:2', 101, 102), (10, 'drop:0:1', 99, 101)]
+        self.assertEqual(trace.summarize(spans, 'gles', 20, dropped=0)['drop_events'], [])
+        with self.assertRaisesRegex(ValueError, 'disagree'):
+            trace.summarize(spans, 'gles', 20, dropped=1)
+        for marker in ('drop:-1:0', 'drop:1', 'drop:0:1:2'):
+            with self.assertRaisesRegex(ValueError, 'Invalid drop'):
+                trace.summarize(spans + [(10, marker, 200, 201)], 'gles', 20, dropped=0)
+        rows = trace.summarize(spans + [(10, 'drop:0:2', 21000100, 21000101)],
+                               'gles', 20, dropped=2)['drop_events']
+        self.assertEqual(rows[0]['post_ms'], 20)
+        self.assertIsNone(rows[0]['lock_ms'])
+
     def spans(self, renderer='cpu'):
         spans = [(10, trace.WINDOW, 100, 30_000_000_100)]
         window = ('lockWindow', 'copyRGBA', 'unlockAndPost') if renderer == 'cpu' else ()

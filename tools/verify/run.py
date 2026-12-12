@@ -113,6 +113,7 @@ def picker_files(serial):
 def execute(case, command, log, deadline=None):
     if case == 'device.playback-trace':
         import playback_trace
+        metrics = {}
         try:
             with playback_trace.capture(os.environ['ANDROID_SERIAL'], log.parent.parent / 'metrics',
                                         deadline) as path:
@@ -121,10 +122,11 @@ def execute(case, command, log, deadline=None):
                 return status, reason, metrics
             metrics.update(playback_trace.summarize(playback_trace.read_events(path), command[4],
                                                     metrics['media3_rendered_frames'],
-                                                    rotated=command[-1] == '720p30-rotate90'))
+                                                    rotated=command[-1] == '720p30-rotate90',
+                                                    dropped=metrics['media3_dropped_frames']))
             return 'PASS', '', metrics
         except ValueError as error:
-            return 'FAIL', str(error), {}
+            return 'FAIL', str(error), metrics
     if case == 'device.saf-picker':
         try:
             with picker_files(os.environ.get('ANDROID_SERIAL')) as folder:
@@ -283,6 +285,9 @@ def perform(case, opts, data, folder, force, deadline=None):
             save(STORE / 'index' / key, {'pending': folder.name})
             print(f'RUN {case}', flush=True)
             status, reason, metrics = execute(case, snap['command'], log, deadline)
+            if 'drop_events' in metrics:
+                row['drop_events'] = metrics.pop('drop_events')
+                metrics['drop_updates'] = len(row['drop_events'])
             row.update(status=status, reason=reason, metrics=metrics)
             if case == 'device.playback-trace' and (folder / 'metrics/playback.perfetto-trace').is_file():
                 row['trace_sha256'] = sha(folder / 'metrics/playback.perfetto-trace')

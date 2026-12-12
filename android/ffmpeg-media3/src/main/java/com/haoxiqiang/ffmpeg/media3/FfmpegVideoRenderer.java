@@ -96,6 +96,17 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
     }
 
     @Override
+    protected void updateDroppedBufferCounters(int inputCount, int decoderCount) {
+        // Media3 can discard multiple buffers when jumping to a keyframe.
+        Trace.beginSection("ffmpeg.drop:" + inputCount + ":" + decoderCount);
+        try {
+            super.updateDroppedBufferCounters(inputCount, decoderCount);
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    @Override
     protected boolean shouldDropOutputBuffer(long earlyUs, long elapsedRealtimeUs) {
         // No subsequent picture will replace the last one on a slow Surface.
         return super.shouldDropOutputBuffer(earlyUs, elapsedRealtimeUs)
