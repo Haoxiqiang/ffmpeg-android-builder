@@ -89,7 +89,7 @@ final class ConversionRegression {
         }
     }
 
-    private File transcode(String[] args, String videoMime) throws IOException {
+    File transcode(String[] args, String videoMime) throws IOException {
         AtomicInteger progress = new AtomicInteger();
         FFmpeg.Session session = FFmpeg.createSession(args);
         session.setProgressCallback((key, value) -> {

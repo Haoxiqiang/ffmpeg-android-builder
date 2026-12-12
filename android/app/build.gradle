@@ -8,6 +8,10 @@ android {
 
     buildFeatures { buildConfig true }
 
+    if (providers.gradleProperty("ffmpegPlaybackFixtures").isPresent()) {
+        sourceSets.androidTest.assets.srcDir(providers.gradleProperty("ffmpegPlaybackFixtures").get())
+    }
+
     defaultConfig {
         applicationId "com.haoxiqiang.ffmpegsample"
         minSdk rootProject.nativeApi
@@ -20,6 +24,10 @@ android {
 }
 
 dependencies {
-    implementation project(":ffmpeg-media3")
+    if (providers.gradleProperty("ffmpegCandidateRepo").isPresent()) {
+        implementation "com.haoxiqiang.ffmpeg:ffmpeg-media3:${rootProject.ffmpegSdkVersion}"
+    } else {
+        implementation project(":ffmpeg-media3")
+    }
     implementation "androidx.media3:media3-ui:${rootProject.media3Version}"
 }

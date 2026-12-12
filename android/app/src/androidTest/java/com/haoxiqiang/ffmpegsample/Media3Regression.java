@@ -1,10 +1,14 @@
 package com.haoxiqiang.ffmpegsample;
 
+import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.SurfaceHolder;
+import android.view.SurfaceView;
+import android.view.WindowManager;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
@@ -12,6 +16,7 @@ import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.ui.PlayerView;
 
 import com.haoxiqiang.ffmpeg.media3.DecoderMode;
 import com.haoxiqiang.ffmpeg.media3.FfmpegLibrary;
@@ -20,6 +25,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Random;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
 
@@ -31,6 +37,7 @@ final class Media3Regression implements AnalyticsListener {
     private String video, audio;
     private boolean advancing, firstFrame;
     private volatile long lastPtsMs = -1;
+    private long droppedFrames, startedMs, firstFrameMs;
 
     Media3Regression(Instrumentation instrumentation) {
         this.instrumentation = instrumentation;
@@ -43,10 +50,14 @@ final class Media3Regression implements AnalyticsListener {
         video = name;
     }
     @Override public void onRenderedFirstFrame(EventTime t, Object output, long at) {
+        if (!firstFrame) firstFrameMs = SystemClock.elapsedRealtime() - startedMs;
         firstFrame = true;
     }
     @Override public void onAudioPositionAdvancing(EventTime t, long at) {
         advancing = true;
+    }
+    @Override public void onDroppedVideoFrames(EventTime t, int count, long elapsedMs) {
+        droppedFrames += count;
     }
 
     private <T> T main(Callable<T> call) throws Exception {
@@ -63,7 +74,7 @@ final class Media3Regression implements AnalyticsListener {
             if (main(() -> {
                 ExoPlayer player = screen.getPlayer();
                 if (condition.matches(player)) return true;
-                if (player.getPlayerError() != null) throw player.getPlayerError();
+                if (player != null && player.getPlayerError() != null) throw player.getPlayerError();
                 return false;
             })) return;
             SystemClock.sleep(40);
@@ -75,28 +86,226 @@ final class Media3Regression implements AnalyticsListener {
         if (!value) throw new AssertionError(message);
     }
 
+    private void launch() {
+        Intent intent = new Intent(instrumentation.getTargetContext(), Media3PlayerActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        screen = (Media3PlayerActivity) instrumentation.startActivitySync(intent);
+    }
+
+    private void startSample(Bundle result) throws Exception {
+        startClip(result, Uri.parse("android.resource://" + screen.getPackageName()
+                + "/" + R.raw.sample_h264_aac));
+        result.putLong("media3_first_frame_ms", firstFrameMs);
+    }
+
+    void playClip(Bundle result, String id, File clip, long durationMs) throws Exception {
+        launch();
+        try {
+            startClip(result, Uri.fromFile(clip));
+            await(id + " EOS", p -> p.getPlaybackState() == Player.STATE_ENDED);
+            String key = "clip_" + id.replace('-', '_');
+            result.putLong(key + "_first_frame_ms", firstFrameMs);
+            result.putLong(key + "_final_pts_ms", lastPtsMs);
+            result.putInt(key + "_drops", main(() -> screen.getPlayer()
+                    .getVideoDecoderCounters().droppedBufferCount));
+            result.putInt(key + "_keyframe_skips", main(() -> screen.getPlayer()
+                    .getVideoDecoderCounters().droppedToKeyframeCount));
+            check(lastPtsMs >= durationMs - 150,
+                    "Missing final frames for " + id + ", last PTS " + lastPtsMs + "/" + durationMs);
+        } finally {
+            instrumentation.runOnMainSync(screen::finish);
+            instrumentation.waitForIdleSync();
+        }
+    }
+
+    private void startClip(Bundle result, Uri uri) throws Exception {
+        main(() -> {
+            ExoPlayer p = screen.getPlayer();
+            p.stop();
+            video = audio = null;
+            firstFrame = advancing = false;
+            lastPtsMs = -1;
+            droppedFrames = 0;
+            p.addAnalyticsListener(this);
+            p.setVideoFrameMetadataListener((us, release, format, mediaFormat) -> lastPtsMs = us / 1000);
+            startedMs = SystemClock.elapsedRealtime();
+            screen.playUri(uri);
+            return null;
+        });
+        await("dual decode", p -> p.isPlaying() && firstFrame && advancing
+                && video != null && audio != null && lastPtsMs > 2000);
+        check(video.startsWith("ffmpeg") && video.endsWith("-h264")
+                && audio.startsWith("ffmpeg") && audio.endsWith("-aac"), video + "/" + audio);
+        result.putString("media3_decoders", video + " + " + audio);
+    }
+
+    private void pause() throws Exception {
+        // Wait for the playback thread to stop the audio clock.
+        main(() -> {
+            ExoPlayer player = screen.getPlayer();
+            player.pause();
+            return player.createMessage((type, payload) -> {}).send();
+        }).blockUntilDelivered(5000);
+    }
+
+    private void seek(int target) throws Exception {
+        main(() -> {
+            lastPtsMs = -1;
+            screen.getPlayer().seekTo(target);
+            return null;
+        });
+        await("seek " + target, p -> p.getPlaybackState() == Player.STATE_READY
+                && Math.abs(lastPtsMs - target) < 100);
+    }
+
+    private static long p95(ArrayList<Long> values) {
+        Collections.sort(values);
+        return values.get((values.size() * 95 - 1) / 100);
+    }
+
+    void soak(Bundle result) throws Exception {
+        soak(result, false);
+    }
+
+    void soak(Bundle result, boolean quick) throws Exception {
+        launch();
+        try {
+            main(() -> {
+                screen.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                PlayerView view = screen.findViewById(R.id.player_view);
+                SurfaceView surface = (SurfaceView) view.getVideoSurfaceView();
+                surface.getHolder().addCallback(new SurfaceHolder.Callback() {
+                    @Override public void surfaceCreated(SurfaceHolder holder) { created++; }
+                    @Override public void surfaceDestroyed(SurfaceHolder holder) { destroyed++; }
+                    @Override public void surfaceChanged(SurfaceHolder holder, int f, int w, int h) {}
+                });
+                return null;
+            });
+            for (int i = 1; i <= (quick ? 2 : 100); i++) {
+                cyclePlayer(i);
+                result.putLong("media3_player_cycles", i);
+                result.putLong("media3_lifecycle_cycles", i);
+                result.putLong("media3_surface_cycles", i);
+                if (i % 10 == 0) instrumentation.sendStatus(1, new Bundle(result));
+            }
+            startSample(result);
+            pause();
+            Random random = new Random(20261212L);
+            ArrayList<Long> seeks = new ArrayList<>();
+            for (int i = 1; i <= (quick ? 4 : 500); i++) {
+                int target;
+                do {
+                    target = 500 + random.nextInt(19000);
+                } while (Math.abs(target - lastPtsMs) < 250);
+                long start = SystemClock.elapsedRealtime();
+                seek(target);
+                seeks.add(SystemClock.elapsedRealtime() - start);
+                result.putLong("media3_seek_count", i);
+                if (i % 50 == 0) instrumentation.sendStatus(1, new Bundle(result));
+            }
+            result.putLong("media3_seek_p95_ms", p95(seeks));
+            playContinuously(result, quick ? 30000 : 7200000);
+            result.putString("media3_soak", "PASS");
+        } finally {
+            instrumentation.runOnMainSync(screen::finish);
+        }
+    }
+
+    private int created, destroyed;
+
+    private static boolean rendering(ExoPlayer player) {
+        return player != null && player.isPlaying() && player.getVideoDecoderCounters() != null
+                && player.getVideoDecoderCounters().renderedOutputBufferCount >= 2
+                && player.getAudioDecoderCounters() != null
+                && player.getAudioDecoderCounters().renderedOutputBufferCount > 0;
+    }
+
+    // Cover the player with an opaque activity. The sample releases its player in
+    // onStop and creates a new one on return. Check the actual Surface callbacks too.
+    private void cyclePlayer(int iteration) throws Exception {
+        await("before stop " + iteration, Media3Regression::rendering);
+        ExoPlayer previous = main(() -> {
+            ExoPlayer p = screen.getPlayer();
+            if (p.getCurrentPosition() > 10000) p.seekTo(0);
+            created = destroyed = 0;
+            return p;
+        });
+        Instrumentation.ActivityMonitor monitor = instrumentation.addMonitor(
+                MainActivity.class.getName(), null, false);
+        Activity cover = null;
+        try {
+            main(() -> {
+                screen.startActivity(new Intent(screen, MainActivity.class));
+                return null;
+            });
+            cover = monitor.waitForActivityWithTimeout(15000);
+            check(cover != null, "Cannot cover player " + iteration);
+            await("release " + iteration, p -> p == null && destroyed > 0);
+            main(() -> { created = 0; return null; });
+        } finally {
+            instrumentation.removeMonitor(monitor);
+            if (cover != null) instrumentation.runOnMainSync(cover::finish);
+        }
+        await("resume " + iteration, p -> p != previous && created > 0 && rendering(p));
+    }
+
+    private void playContinuously(Bundle result, long durationMs) throws Exception {
+        main(() -> {
+            ExoPlayer player = screen.getPlayer();
+            player.setRepeatMode(Player.REPEAT_MODE_ONE);
+            player.seekTo(0);
+            droppedFrames = 0;
+            player.play();
+            return null;
+        });
+        await("loop start", p -> p.isPlaying() && p.getCurrentPosition() >= 2000
+                && p.getDuration() > 0);
+        long start = SystemClock.elapsedRealtime();
+        long videoAt = start, clockAt = start, previousPts = -1, played = 0;
+        long position = main(() -> screen.getPlayer().getCurrentPosition());
+        long nextReport = 30000;
+        ArrayList<Long> offsets = new ArrayList<>();
+        while (played < durationMs || SystemClock.elapsedRealtime() - start < durationMs) {
+            SystemClock.sleep(250);
+            long[] sample = main(() -> {
+                ExoPlayer p = screen.getPlayer();
+                if (p.getPlayerError() != null) throw p.getPlayerError();
+                return new long[]{lastPtsMs, p.getCurrentPosition(), p.getDuration(), droppedFrames};
+            });
+            long now = SystemClock.elapsedRealtime();
+            check(now - videoAt < 5000 && now - clockAt < 5000, "Playback stalled at " + played);
+            long delta = sample[1] - position;
+            if (delta < 0 && position > sample[2] - 5000 && sample[1] < 5000) delta += sample[2];
+            if (delta > 0) {
+                clockAt = now;
+                played += delta;
+                position = sample[1];
+            }
+            if (sample[0] != previousPts) {
+                videoAt = now;
+                previousPts = sample[0];
+                offsets.add(Math.abs(sample[0] - sample[1]));
+            }
+            if (played >= nextReport) {
+                result.putLong("media3_playback_ms", played);
+                result.putLong("media3_dropped_frames", sample[3]);
+                instrumentation.sendStatus(1, new Bundle(result));
+                nextReport += 30000;
+            }
+        }
+        check(offsets.size() >= durationMs / 1000, "Insufficient video frames");
+        long drift = p95(offsets);
+        result.putLong("media3_clock_p95_ms", drift);
+        check(drift <= 100, "Video/clock drift " + drift + "ms");
+    }
+
     void run(Bundle result) throws Exception {
         check(FfmpegLibrary.supportsFormat(MimeTypes.VIDEO_H264)
                 && FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_AAC)
                 && !FfmpegLibrary.supportsFormat(MimeTypes.VIDEO_H265), "Decoder capabilities");
-        Intent intent = new Intent(instrumentation.getTargetContext(), Media3PlayerActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        screen = (Media3PlayerActivity) instrumentation.startActivitySync(intent);
+        launch();
         try {
-            main(() -> {
-                ExoPlayer p = screen.getPlayer();
-                p.stop();
-                p.addAnalyticsListener(this);
-                p.setVideoFrameMetadataListener((us, release, format, mediaFormat) -> lastPtsMs = us / 1000);
-                screen.playUri(Uri.parse("android.resource://" + screen.getPackageName()
-                        + "/" + R.raw.sample_h264_aac));
-                return null;
-            });
-            await("dual decode", p -> p.isPlaying() && firstFrame && advancing
-                    && video != null && audio != null && lastPtsMs > 2000);
-            check(video.startsWith("ffmpeg") && video.endsWith("-h264")
-                    && audio.startsWith("ffmpeg") && audio.endsWith("-aac"), video + "/" + audio);
-            result.putString("media3_decoders", video + " + " + audio);
+            startSample(result);
 
             // Sample rendered video PTS against ExoPlayer's audio-backed clock.
             ArrayList<Long> offsets = new ArrayList<>();
@@ -108,26 +317,16 @@ final class Media3Regression implements AnalyticsListener {
                 previous = sample[0];
                 SystemClock.sleep(60);
             }
-            Collections.sort(offsets);
             check(offsets.size() >= 10, "Insufficient video frames");
-            long p95 = offsets.get((offsets.size() * 95 - 1) / 100);
+            long p95 = p95(offsets);
             result.putLong("media3_clock_p95_ms", p95);
 
-
-            // pause() updates playWhenReady immediately but the audio clock stops on
-            // the playback thread. Wait until that thread has processed the request.
-            main(() -> {
-                ExoPlayer player = screen.getPlayer();
-                player.pause();
-                return player.createMessage((type, payload) -> {}).send();
-            }).blockUntilDelivered(5000);
+            pause();
             long paused = main(() -> screen.getPlayer().getCurrentPosition());
             SystemClock.sleep(200);
             check(main(() -> Math.abs(screen.getPlayer().getCurrentPosition() - paused) < 100), "Pause");
             for (int target : new int[]{11500, 2400, 18200}) {
-                main(() -> { screen.getPlayer().seekTo(target); return null; });
-                await("seek " + target, p -> p.getPlaybackState() == Player.STATE_READY
-                        && Math.abs(lastPtsMs - target) < 100);
+                seek(target);
             }
             main(() -> { screen.getPlayer().play(); return null; });
             await("EOS", p -> p.getPlaybackState() == Player.STATE_ENDED);
@@ -140,7 +339,7 @@ final class Media3Regression implements AnalyticsListener {
                 return null;
             });
             await("restart", p -> p.isPlaying() && lastPtsMs >= 3200 && lastPtsMs < 6000);
-            for (DecoderMode mode : new DecoderMode[]{DecoderMode.SYSTEM_ONLY, DecoderMode.FFMPEG_ONLY}) {
+            for (DecoderMode mode : DecoderMode.values()) {
                 long position = main(() -> {
                     long at = screen.getPlayer().getCurrentPosition();
                     screen.setDecoderMode(mode);

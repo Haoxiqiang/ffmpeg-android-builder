@@ -1,0 +1,183 @@
+package com.haoxiqiang.ffmpegsample;
+
+import android.os.Bundle;
+import android.os.Debug;
+import android.os.SystemClock;
+
+import com.haoxiqiang.ffmpeg.FFmpeg;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Long-running CLI exercises sharing the quick regression's media assertions. */
+final class JniSoak {
+    private final FFmpegRegressionInstrumentation runner;
+    private final File video;
+    private final File audio;
+
+    JniSoak(FFmpegRegressionInstrumentation runner, File video, File audio) {
+        this.runner = runner;
+        this.video = video;
+        this.audio = audio;
+    }
+
+    void run(Bundle result) throws Exception {
+        String[] aac = SampleMedia.opusArgs(runner.getTargetContext(), false);
+        Bundle checks = new Bundle();
+        ConversionRegression conversions = new ConversionRegression(runner.getTargetContext(), checks);
+        File broken = new File(video.getParentFile(), "truncated.mp4");
+        try (RandomAccessFile source = new RandomAccessFile(video, "r");
+             RandomAccessFile truncated = new RandomAccessFile(broken, "rw")) {
+            byte[] header = new byte[16];
+            source.readFully(header);
+            truncated.setLength(0);
+            truncated.write(header);
+        }
+        sample(0, 0);
+        for (int batch = 1; batch <= 20; batch++) {
+            long maxCancel = 0;
+            for (int i = 0; i < 5; i++) {
+                int round = (batch - 1) * 5 + i + 1;
+                result.putInt("jni_round", round);
+                maxCancel = Math.max(maxCancel, cancelRunning(video, true));
+                result.putInt("jni_cancel_running", round);
+                result.putInt("jni_cancel_queued", round);
+
+                // Ten sequential invocations per round, excluding the cancellation pair.
+                // Recovery after cancellation, two AAC calls, one bad input, two remuxes,
+                // three log-isolation calls and a final recovery.
+                remux(checks, audio);
+                conversions.transcode(aac, null);
+                File target = new File(video.getParentFile(), "broken-output.mp4");
+                FFmpeg.Result failed = FFmpeg.executeWithOutput(new String[]{
+                        "-y", "-progress", "pipe:1", "-i", broken.getPath(), "-c", "copy", target.getPath()
+                });
+                check(failed.exitCode != 0 && failed.output.contains(broken.getName()),
+                        "Unexpected truncated input result " + failed.exitCode);
+                remux(checks, null);
+                remux(checks, audio);
+                check(runner.runLogCallbackTest(checks) == 0, checks.getString("log_callback"));
+                remux(checks, null);
+                result.putInt("jni_commands", round * 10);
+            }
+            sample(batch * 50, maxCancel);
+            result.putInt("jni_samples", batch + 1);
+        }
+    }
+
+    private void remux(Bundle checks, File soundtrack) {
+        check(runner.runRemuxTest(checks, video, soundtrack) == 0,
+                checks.getString(soundtrack == null ? "remux_video" : "remux_video_audio"));
+    }
+
+    static long cancelRunning(File video, boolean testQueue) throws Exception {
+        File output = new File(video.getParentFile(), "cancel.mp4");
+        FFmpeg.Session running = FFmpeg.createSession(new String[]{
+                "-hide_banner", "-progress", "pipe:1", "-re", "-stream_loop", "30",
+                "-i", video.getPath(), "-c", "copy", "-t", "30", "-y", output.getPath()
+        });
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch continued = new CountDownLatch(1);
+        AtomicBoolean queuedCancelled = new AtomicBoolean();
+        running.setProgressCallback((key, value) -> {
+            if ("progress".equals(key) && "continue".equals(value)) {
+                started.countDown();
+                if (queuedCancelled.get()) continued.countDown();
+            }
+        });
+        FutureTask<FFmpeg.Result> active = new FutureTask<>(running::execute);
+        Thread worker = new Thread(active, "jni-active");
+        worker.start();
+        try {
+            check(started.await(5, TimeUnit.SECONDS), "Missing progress before cancel");
+            if (testQueue) {
+                FFmpeg.Session waiting = FFmpeg.createSession(new String[]{"-version"});
+                AtomicInteger callbacks = new AtomicInteger();
+                waiting.setLogCallback((level, message) -> callbacks.incrementAndGet());
+                waiting.setProgressCallback((key, value) -> callbacks.incrementAndGet());
+                FutureTask<FFmpeg.Result> queued = new FutureTask<>(waiting::execute);
+                Thread queuedThread = new Thread(queued, "jni-queued");
+                queuedThread.start();
+                try {
+                    long deadline = SystemClock.elapsedRealtime() + 5000;
+                    while (queuedThread.getState() != Thread.State.BLOCKED && !queued.isDone()
+                            && SystemClock.elapsedRealtime() < deadline) {
+                        Thread.sleep(5);
+                    }
+                    check(queuedThread.getState() == Thread.State.BLOCKED, "Session did not queue");
+                    waiting.cancel();
+                    waiting.cancel();
+                    queuedCancelled.set(true);
+                    check(continued.await(5, TimeUnit.SECONDS) && !active.isDone(),
+                            "Queued cancellation affected running command");
+                    long elapsed = stop(running, active);
+                    FFmpeg.Result skipped = queued.get(5, TimeUnit.SECONDS);
+                    check(skipped.exitCode == FFmpeg.RESULT_CANCELLED && skipped.output.isEmpty()
+                            && callbacks.get() == 0, "Cancelled session executed or received callbacks");
+                    return elapsed;
+                } finally {
+                    waiting.cancel();
+                }
+            }
+            return stop(running, active);
+        } finally {
+            running.cancel();
+            worker.join(10000);
+        }
+    }
+
+    private static long stop(FFmpeg.Session running, FutureTask<FFmpeg.Result> active) throws Exception {
+        long start = SystemClock.elapsedRealtime();
+        running.cancel();
+        running.cancel();
+        int code = active.get(10, TimeUnit.SECONDS).exitCode;
+        // FFmpeg 9.1 returns 255 when the CLI received an interrupt during transcode.
+        check(code == 255, "Expected interrupted transcode, exit=" + code);
+        return SystemClock.elapsedRealtime() - start;
+    }
+
+    private void sample(int commands, long cancelMax) throws Exception {
+        JSONObject sample = new JSONObject()
+                .put("commands", commands)
+                .put("native_heap_bytes", Debug.getNativeHeapAllocatedSize())
+                .put("rss_kb", rssKb())
+                .put("fds", countEntries("/proc/self/fd"))
+                .put("threads", countEntries("/proc/self/task"))
+                .put("cancel_max_ms", cancelMax);
+        Bundle status = new Bundle();
+        status.putString("jni_sample", sample.toString());
+        runner.sendStatus(1, status);
+    }
+
+    private static int countEntries(String path) throws IOException {
+        String[] entries = new File(path).list();
+        if (entries == null) throw new IOException("Cannot read " + path);
+        return entries.length;
+    }
+
+    private static long rssKb() throws IOException {
+        try (BufferedReader status = new BufferedReader(new FileReader("/proc/self/status"))) {
+            String line;
+            while ((line = status.readLine()) != null) {
+                if (line.startsWith("VmRSS:")) {
+                    return Long.parseLong(line.substring(6).trim().split("\\s+")[0]);
+                }
+            }
+        }
+        throw new IOException("Missing VmRSS");
+    }
+
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+}

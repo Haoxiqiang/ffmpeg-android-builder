@@ -1,7 +1,13 @@
 #!/usr/bin/env bash
 # Run against a connected device after :app:assembleDebug :app:assembleDebugAndroidTest.
 set -euo pipefail
-if [[ $# == 2 ]]; then
+verify_dir=$(cd "$(dirname "$0")" && pwd)
+suite=${3:-regression}
+case "$suite" in
+  regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix) ;;
+  *) echo "Unknown device suite: $suite" >&2; exit 2 ;;
+esac
+if [[ $# == 2 || $# == 3 ]]; then
   api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
   abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
   echo "Testing Android API $api ($abi)"
@@ -10,14 +16,18 @@ if [[ $# == 2 ]]; then
     exit 1
   fi
 elif [[ $# != 0 ]]; then
-  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI]" >&2
+  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix]]" >&2
   exit 2
 fi
 cd "$(dirname "$0")/../../android/app/build/outputs/apk"
 adb install -r debug/app-debug.apk
 adb install -r -t androidTest/debug/app-debug-androidTest.apk
+if [[ $suite == benchmark ]]; then
+  exec "$verify_dir/benchmark.sh"
+fi
 runner=com.haoxiqiang.ffmpegsample.test/com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation
-result=$(adb shell am instrument -w "$runner")
-printf '%s\n' "$result"
-# am instrument may return zero even when an assertion failed or the process crashed.
-grep -Eq '^INSTRUMENTATION_RESULT: summary=PASS[[:space:]]*$' <<< "$result"
+result=$(mktemp)
+trap 'rm -f "$result"' EXIT
+adb shell am instrument -w -e suite "$suite" "$runner" | tee "$result"
+# A zero adb exit code alone does not prove instrumentation completed.
+grep -Eq '^INSTRUMENTATION_RESULT: summary=PASS[[:space:]]*$' "$result"
