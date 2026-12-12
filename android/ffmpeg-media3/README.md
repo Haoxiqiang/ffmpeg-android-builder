@@ -16,15 +16,16 @@ Run from the repository root with the [SDK and NDK configured](../../docs/build-
 CMake 3.22+ and Ninja on `PATH`. This example targets ARM64 and API 26.
 
 ```bash
-./build.sh --profile=cloak-remux-min -abis=arm64-v8a --export-static
-./android/gradlew -p android -PffmpegPrebuilt=true -PffmpegProfile=cloak-remux-min \
+./android/gradlew -p android -PffmpegProfile=cloak-remux-min \
   -PffmpegAbis=arm64-v8a :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository
 ```
 
-The bridge needs `output/static/include/<abi>/` from the same build as
-`output/android/<abi>/`. Keep the [Gradle settings](../README.md#build-the-core-aar)
-in sync with `build.sh`. If the NDK moved, pass `-PffmpegNdkHome=/path/to/ndk`
-with the same revision.
+Gradle builds the core first and reads `build/ffmpeg-static/<abi>/include/` directly.
+With `-PffmpegPrebuilt=true` it reuses local headers only if the native cache
+key matches the manifest. To transfer a prebuilt SDK, add `--export-static` to
+`build.sh` and copy `output/static/include/<abi>/` with `output/android/<abi>/`.
+Match the [Gradle settings](../README.md#build-the-core-aar) to the native build.
+If the NDK moved, pass `-PffmpegNdkHome=/path/to/ndk` with the same revision.
 
 Publishing verifies both AARs and replaces their `0.1.0-local` artifacts in
 `android/ffmpeg/build/repo/`. The core supplies `libffmpeg.so`, the extension
@@ -85,6 +86,9 @@ switching between CPU and MediaCodec output, recreate the Surface before attachi
 the next player. See [Media3PlayerActivity](../app/src/main/java/com/haoxiqiang/ffmpegsample/Media3PlayerActivity.java).
 
 ## Verify playback
+
+After building the core from source, run `./tests/shell/media3-headers.sh arm64-v8a`
+to check local and exported headers, including missing and mismatched versions.
 
 After publishing, check that an app depending only on the extension packages
 exactly the two expected native libraries per ABI.

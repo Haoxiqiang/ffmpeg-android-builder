@@ -30,28 +30,47 @@ dependencies {
 // repackaged. The core task resolves the NDK and verifies each ABI first.
 def repo = rootProject.projectDir.parentFile
 def selected = rootProject.nativeAbis
+def prebuilt = providers.gradleProperty("ffmpegPrebuilt").getOrElse("false") == "true"
 def bridgeTasks = selected.collect { abi ->
     tasks.register("buildBridge_" + abi, Exec) {
         dependsOn ":ffmpeg:verifyFfmpegNative"
         def nativeRoot = new File(repo, "output/android/$abi")
-        def headers = new File(repo, "output/static/include/$abi")
+        def manifest = new File(nativeRoot, "manifest.json")
+        def install = new File(repo, "build/ffmpeg-static/$abi")
+        // A source build installs headers here even when static export is off.
+        // A prebuilt SDK may come from another checkout or an older active profile.
+        def headers = providers.provider {
+            def local = new File(install, "include")
+            if (!prebuilt) return local
+            def stamp = new File(install, ".inputs")
+            if (new File(local, "libavutil/ffversion.h").isFile() && stamp.isFile() && manifest.isFile() &&
+                    stamp.text.trim() == new groovy.json.JsonSlurper().parse(manifest).cacheKey) {
+                return local
+            }
+            return new File(repo, "output/static/include/$abi")
+        }
         def output = layout.buildDirectory.dir("bridge/$abi")
         inputs.property("ndkOverride", providers.gradleProperty("ffmpegNdkHome").getOrElse(""))
         inputs.dir("src/main/cpp")
         inputs.files("CMakeLists.txt", "build-bridge.sh", new File(repo, "tools/verify/elf.sh"))
-        inputs.files(new File(nativeRoot, "libffmpeg.so"), new File(nativeRoot, "manifest.json"))
-        inputs.dir(headers)
+        inputs.files(new File(nativeRoot, "libffmpeg.so"), manifest)
+        inputs.files(headers)
         outputs.file(output.map { it.file("libffmpeg_media3.so") })
         doFirst {
-            def info = new groovy.json.JsonSlurper().parse(new File(nativeRoot, "manifest.json"))
-            def header = new File(headers, "libavutil/ffversion.h")
+            def info = new groovy.json.JsonSlurper().parse(manifest)
+            def includeDir = headers.get()
+            def header = new File(includeDir, "libavutil/ffversion.h")
+            if (!header.isFile()) {
+                throw new GradleException("Missing FFmpeg headers for $abi in $includeDir. " +
+                        "Build from source or supply matching headers with --export-static.")
+            }
             if (!header.readLines().contains('#define FFMPEG_VERSION "' + info.ffmpegVersion + '"')) {
                 throw new GradleException("Headers for $abi do not match FFmpeg ${info.ffmpegVersion} in manifest.json")
             }
             def ndk = providers.gradleProperty("ffmpegNdkHome").getOrElse(info.ndk)
             environment "ANDROID_NDK_HOME", ndk
             commandLine "bash", file("build-bridge.sh"), abi, info.androidApi.toString(),
-                    info.ndkVersion, output.get().asFile
+                    info.ndkVersion, output.get().asFile, includeDir
         }
     }
 }

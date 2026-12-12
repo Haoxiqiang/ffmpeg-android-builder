@@ -50,7 +50,7 @@ Override the ABI list with `-abis=` and the API with `-android=`. The API also s
 | `static` | `output/static/{lib,include}/<abi>/` | `ffmpeg-android-maker-static.sh` |
 | `shared` | `output/{lib,include}/<abi>/` | `ffmpeg-android-maker.sh` |
 
-Android and AAR builds leave existing static exports untouched. Add `--export-static` for matching headers when building the [Media3 bridge](../android/ffmpeg-media3/README.md). Static and shared exports skip copying when the file list and checksums match.
+Android and AAR builds leave existing static exports untouched. The [Media3 bridge](../android/ffmpeg-media3/README.md) uses matching internal headers. Use `--export-static` to transfer headers with a prebuilt SDK to another checkout. Static and shared exports skip copying when the file list and checksums match.
 
 ## Cache and rebuilds
 

@@ -34,12 +34,11 @@ Append an ABI classifier such as `:arm64-v8a` for one architecture.
 
 ## Device regression
 
-The sample links the Media3 bridge, which needs FFmpeg headers. Export them
-alongside the native library. Replace `x86_64` in both commands to match your device.
+Replace `x86_64` with your device ABI. Gradle builds the core and the Media3
+bridge in one invocation. For prebuilt headers, see [Media3 packaging](ffmpeg-media3/README.md#publish-the-extension-and-core-sdk).
 
 ```bash
-./build.sh --profile=cloak-remux-min -abis=x86_64 --export-static
-./android/gradlew -p android -PffmpegPrebuilt=true -PffmpegProfile=cloak-remux-min \
+./android/gradlew -p android -PffmpegProfile=cloak-remux-min \
   -PffmpegAbis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
 ./tools/verify/device.sh
 ```

@@ -5,6 +5,7 @@ abi=$1
 api=$2
 revision=$3
 out=$4
+headers=${5:?Pass the matching FFmpeg include directory}
 ndk=${ANDROID_NDK_HOME:?}
 case "$OSTYPE" in
   darwin*) HOST_TAG=darwin-x86_64 ;;
@@ -21,7 +22,7 @@ work="$out/cmake-$revision-$api"
 cmake -S . -B "$work" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$api" -DANDROID_STL=c++_static \
-  -DCORE_HEADERS="$PWD/../../output/static/include/$abi" \
+  -DCORE_HEADERS="$headers" \
   -DCORE_LIBRARY="$PWD/../../output/android/$abi/libffmpeg.so" \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build "$work"
