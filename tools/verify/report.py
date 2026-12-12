@@ -16,6 +16,10 @@ def _cell(value):
     return html.escape(_clean(value)).replace('|', '&#124;').replace('\r', '').replace('\n', '<br>')
 
 
+def _timing(value):
+    return '—' if value is None else f'{value:.4f}'
+
+
 def write_reports(directory: Path, data: dict):
     rows = data['results']
     counts = Counter(row['status'] for row in rows)
@@ -36,7 +40,10 @@ def write_reports(directory: Path, data: dict):
         reason = row.get('reason') or ''
         reused = 'yes' if row['reused'] else 'no'
         seconds = f"{row['duration_s']:.3f}"
-        metrics = json.dumps(row['metrics'], sort_keys=True, ensure_ascii=False) if row['metrics'] else ''
+        values = row['metrics']
+        if row['id'] == 'device.playback-trace':
+            values = {k: v for k, v in values.items() if k.startswith('media3_') or k == 'peak_rss_kb'}
+        metrics = json.dumps(values, sort_keys=True, ensure_ascii=False) if values else ''
         log = row.get('log') or ''
         cells = [row['id'], status, reused, seconds, reason, metrics, log]
         lines.append('| ' + ' | '.join(map(_cell, cells)) + ' |')
@@ -48,6 +55,19 @@ def write_reports(directory: Path, data: dict):
             ET.SubElement(case, tag, type=status, message=_clean(reason or status))
         ET.SubElement(case, 'system-out').text = _clean(
             f"reused={reused}\nfingerprint={row['fingerprint']}\nlog={log}\nmetrics={metrics}")
+    for row in rows:
+        if row['id'] != 'device.playback-trace' or row['status'] != 'PASS':
+            continue
+        values = row['metrics']
+        if 'window_ms' not in values:
+            continue
+        lines.extend(['', '## Playback trace', '',
+                      f"Window {values['window_ms']:.1f} ms · [Perfetto](metrics/playback.perfetto-trace)", '',
+                      '| Section | Calls | P50 (ms) | P95 (ms) |', '|---|---:|---:|---:|'])
+        for key in sorted(k for k in values if k.endswith('_p50_ms')):
+            name = key[:-7]
+            lines.append(f"| {_cell(name)} | {values[name + '_count']} | {_timing(values[key])} | "
+                         f"{_timing(values[name + '_p95_ms'])} |")
     lines.extend(['', '## Environment', ''])
     for key, value in sorted(data['environment'].items()):
         lines.append(f'- {_cell(key)} = {_cell(json.dumps(value, sort_keys=True, ensure_ascii=False))}')

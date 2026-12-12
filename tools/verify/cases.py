@@ -19,7 +19,7 @@ APKS = ('android/app/build/outputs/apk/debug/app-debug.apk',
 CASES = {item for suite in SUITES.values() for item in suite if not item.startswith('@')}
 PROFILE_CASES = {'device.profile-remux-only', 'device.profile-audio-transcode', 'device.profile-player'}
 CASES.update(PROFILE_CASES)
-FRESH = {'build.sdk', 'release.candidate', 'device.benchmark', 'device.benchmark-long', 'device.jni-soak', 'device.playback-soak'}
+FRESH = {'build.sdk', 'release.candidate', 'device.benchmark', 'device.benchmark-long', 'device.playback-trace', 'device.jni-soak', 'device.playback-soak'}
 
 
 class Blocked(Exception):
@@ -230,7 +230,8 @@ def inputs(case, opts):
         data['thresholds'] = json.loads(Path('tests/acceptance/thresholds.json').read_text())[case]
         cmd = ['./tests/ktx-consumer/device.sh']
     elif case.startswith('device.'):
-        data['thresholds'] = json.loads(Path('tests/acceptance/thresholds.json').read_text())[case]
+        limits = case.replace('playback-trace', 'playback-quick')
+        data['thresholds'] = json.loads(Path('tests/acceptance/thresholds.json').read_text())[limits]
         info = data['device'] = device(opts)
         abi = info['abi']
         data['native'] = [native(abi, opts)]
@@ -287,7 +288,18 @@ def inputs(case, opts):
         data['fixtures'] = fixtures
         files.extend(APKS)
         cmd = ['./tools/verify/device.sh', info['api'], abi]
-        if case == 'device.benchmark':
+        if case == 'device.playback-trace':
+            if int(info['api']) < 29:
+                raise Blocked('Perfetto playback capture requires API 29+')
+            try:
+                from importlib.metadata import version
+                from perfetto.protos.perfetto.trace.perfetto_trace_pb2 import Trace
+                data['perfetto'] = version('perfetto')
+            except ImportError as error:
+                raise Blocked('Install perfetto==0.59.1 in the verification environment') from error
+            files.append('tools/verify/playback_trace.py')
+            cmd.append('playback-quick')
+        elif case == 'device.benchmark':
             files.append('tools/verify/benchmark.sh')
             cmd.append('benchmark')
         elif case != 'device.regression':

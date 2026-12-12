@@ -6,6 +6,7 @@
   "soak": ["device.jni-soak", "device.playback-soak"],
   "picker": ["device.saf-picker"],
   "saf": ["device.saf"],
+  "trace": ["device.playback-trace"],
   "surface": ["device.surface-cpu"],
   "matrix": ["device.playback-matrix"],
   "benchmark": ["device.benchmark", "device.benchmark-long"],

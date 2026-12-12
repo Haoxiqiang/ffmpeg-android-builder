@@ -122,7 +122,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_short_cases_share_budget_even_when_selected_directly(self):
         for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx', 'device.surface-cpu', 'device.saf', 'device.saf-picker',
-                     'device.regression', 'device.playback-quick', 'device.playback-soak'):
+                     'device.regression', 'device.playback-quick', 'device.playback-trace', 'device.playback-soak'):
             with self.subTest(case=case), patch.object(runner, 'execute', return_value=(
                     'FAIL', 'fixture', {})) as execute:
                 self.invoke('run', '--case', case, exit_code=1)
@@ -184,11 +184,11 @@ class RunnerTests(unittest.TestCase):
 
     def test_benchmark_and_soak_always_execute(self):
         args = ('run', '--case', 'device.benchmark', '--case', 'device.jni-soak',
-                '--case', 'device.playback-soak')
+                '--case', 'device.playback-soak', '--case', 'device.playback-trace')
         with patch.object(runner, 'execute', return_value=('PASS', '', {})) as execute:
             self.invoke(*args)
             repeat = self.invoke(*args)
-            self.assertEqual(execute.call_count, 6)
+            self.assertEqual(execute.call_count, 8)
             self.assertFalse(any(r['reused'] for r in repeat['results']))
 
     def test_resume_interrupted_run(self):

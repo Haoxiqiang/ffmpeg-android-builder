@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.os.Trace;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.WindowManager;
@@ -270,6 +271,15 @@ final class Media3Regression implements AnalyticsListener {
         });
         await("loop start", p -> p.isPlaying() && p.getCurrentPosition() >= 2000
                 && p.getDuration() > 0);
+        Trace.beginSection("ffmpeg.playbackWindow");
+        try {
+            measurePlayback(result, durationMs);
+        } finally {
+            Trace.endSection();
+        }
+    }
+
+    private void measurePlayback(Bundle result, long durationMs) throws Exception {
         // AnalyticsListener batches drops. Count decoder buffers only after warmup.
         DecoderCounters counters = main(() -> screen.getPlayer().getVideoDecoderCounters());
         check(counters != null, "Missing loop decoder counters");

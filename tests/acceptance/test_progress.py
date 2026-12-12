@@ -29,3 +29,21 @@ class ProgressTests(unittest.TestCase):
             log.write_text('INSTRUMENTATION_RESULT: summary=PASS\n')
             with self.assertRaises(ValueError):
                 progress.inspect(folder)
+
+    def test_trace_checksum(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            run.save(folder / 'plan.json', dict(profile='default', renderer='cpu'))
+            log = folder / 'logs/device.playback-trace.log'
+            log.parent.mkdir()
+            log.write_text('ok')
+            raw = folder / 'metrics/playback.perfetto-trace'
+            raw.parent.mkdir()
+            raw.write_bytes(b'trace')
+            run.save(folder / 'results.json', dict(results=[
+                dict(id='device.playback-trace', status='PASS', log_sha256=run.sha(log),
+                     trace_sha256=run.sha(raw))]))
+            self.assertEqual(progress.inspect(folder)['status'], 'PASS')
+            raw.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError, 'trace checksum'):
+                progress.inspect(folder)

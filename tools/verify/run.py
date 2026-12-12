@@ -111,6 +111,19 @@ def picker_files(serial):
 
 
 def execute(case, command, log, deadline=None):
+    if case == 'device.playback-trace':
+        import playback_trace
+        try:
+            with playback_trace.capture(os.environ['ANDROID_SERIAL'], log.parent.parent / 'metrics',
+                                        deadline) as path:
+                status, reason, metrics = _execute(case, command, log, deadline)
+            if status != 'PASS':
+                return status, reason, metrics
+            metrics.update(playback_trace.summarize(playback_trace.read_events(path), command[-1],
+                                                    metrics['media3_rendered_frames']))
+            return 'PASS', '', metrics
+        except ValueError as error:
+            return 'FAIL', str(error), {}
     if case == 'device.saf-picker':
         try:
             with picker_files(os.environ.get('ANDROID_SERIAL')) as folder:
@@ -194,7 +207,7 @@ def _execute(case, command, log, deadline, env=None):
                 return 'FAIL', str(error), metrics
             filename = 'jni-quick.json' if quick else 'jni.json'
             save(log.parent.parent / 'metrics' / filename, samples)
-        limits = load(Path('tests/acceptance/thresholds.json'))[case]
+        limits = load(Path('tests/acceptance/thresholds.json'))[case.replace('playback-trace', 'playback-quick')]
         for bound, checks in limits.items():
             for key, limit in checks.items():
                 value = metrics.get(key)
@@ -249,6 +262,8 @@ def perform(case, opts, data, folder, force, deadline=None):
             print(f'RUN {case}', flush=True)
             status, reason, metrics = execute(case, snap['command'], log, deadline)
             row.update(status=status, reason=reason, metrics=metrics)
+            if case == 'device.playback-trace' and (folder / 'metrics/playback.perfetto-trace').is_file():
+                row['trace_sha256'] = sha(folder / 'metrics/playback.perfetto-trace')
             if status == 'PASS' and case == 'device.playback-matrix':
                 if metrics['media3_clips'] != len(snap['matrix']['clips']):
                     row.update(status='FAIL', reason='Incomplete playback matrix')
@@ -294,7 +309,7 @@ def run(opts, planning=False, force=False):
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
     short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {
-        'device.ktx', 'device.playback-matrix', 'device.surface-cpu', 'device.saf', 'device.saf-picker'
+        'device.ktx', 'device.playback-matrix', 'device.playback-trace', 'device.surface-cpu', 'device.saf', 'device.saf-picker'
     }
     bounded = bool(cases) and set(cases) <= short_cases
     # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.

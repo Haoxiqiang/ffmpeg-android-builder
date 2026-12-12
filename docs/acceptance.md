@@ -42,6 +42,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | daily | 功能回归、播放短测和 JNI 短测，使用已有 APK |
 | saf | 单独验证文件和管道读写、取消、失败清理及 API 29 以上的 MediaStore |
 | picker | 在专用 AOSP 模拟器上操作系统文档选择器，验证授权、转封装和释放 |
+| trace | 用 Perfetto 采集 30 秒稳态播放的[分段耗时](#播放分段耗时)，每次重跑 |
 | surface | 独立检查 CPU 绘制时的同步文件增长，不启动播放器 |
 | static | ELF 校验器、构建参数、下载和缓存测试 |
 | smoke | Gradle 构建 SDK、发布到本地 Maven、生成两个 APK，运行 JNI、转换、播放回归 |
@@ -142,6 +143,29 @@ python3 tools/verify/run.py run --suite picker --profile cloak-remux-min --abi a
 结束时检查两个 URI 的读写权限均已释放，主机只删除本轮的两个文件和空目录。
 若设备断连，检查 Download 下本次创建的 `ff-<12 位十六进制字符>` 目录。系统选择器和存储提供程序 APK 的摘要也参与复用。
 需要实际重跑界面时追加 `--force`。
+
+## 播放分段耗时
+
+在同一台 API 29 以上设备使用相同的 default APK、视频和屏幕方向。先按下列命令
+准备独立 Python 环境。仅 trace 套件需要 Perfetto 的 protobuf 定义。
+
+```bash
+python3 -m venv build/trace-tools
+build/trace-tools/bin/python -m pip install perfetto==0.59.1
+for renderer in cpu gles; do
+  build/trace-tools/bin/python tools/verify/run.py run --suite trace --renderer "$renderer" --serial "$ANDROID_SERIAL"
+done
+```
+
+每轮录制 60 秒，复用播放短测的操作与阈值。只统计预热结束后、完整落在
+`ffmpeg.playbackWindow` 内的调用。缺少窗口、记录丢失、渲染路径混用或提交次数与
+播放器渲染帧数相差超过 2 帧时该轮失败。慢设备若在录制结束前无法完成播放窗口，
+需检查启动及安装耗时。原始记录保存在本轮的 `metrics/playback.perfetto-trace`，
+`python3 tools/verify/progress.py "$run_id"` 可校验日志和记录摘要。
+
+`report.md` 列出每个阶段的调用次数、P50 和 P95。解码可与提交并行，分位数不能相加。
+`receive` 包含需要更多输入和流结束的调用。没有等待空闲缓冲区时，该项次数为 0，
+耗时留空。提交时间包括排队和阻塞，无法推导 GPU 完成时间或屏幕显示延迟。
 
 ## CPU 播放时文件描述符持续增长
 

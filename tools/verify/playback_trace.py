@@ -1,0 +1,120 @@
+"""Capture Android Perfetto app slices and summarize the steady playback interval."""
+from collections import defaultdict
+from contextlib import contextmanager
+import math
+import subprocess
+import time
+
+APP = 'com.haoxiqiang.ffmpegsample'
+STAGES = {'cpu': ('convertRGBA', 'postRGBA'), 'gles': ('copyI420', 'presentGLES')}
+COMMON = ('send', 'receive', 'decodeAAC')
+WINDOW = 'playbackWindow'
+
+
+@contextmanager
+def capture(serial, folder, deadline):
+    if deadline is not None and deadline - time.monotonic() < 65:
+        raise ValueError('Not enough time for a 60 s Perfetto recording')
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / 'playback.perfetto-trace'
+    command = ['adb', '-s', serial, 'shell', '-T', 'perfetto', '-t', '60s',
+               '-b', '16mb', '-a', APP, '-o', '-']
+    with path.open('wb') as output, (folder / 'perfetto.log').open('wb') as errors:
+        process = subprocess.Popen(command, stdout=output, stderr=errors)
+        try:
+            yield path
+            if process.wait(timeout=65):
+                raise ValueError('Perfetto recording failed, see metrics/perfetto.log')
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+
+
+def read_events(path):
+    from google.protobuf.message import DecodeError
+    from perfetto.protos.perfetto.trace.perfetto_trace_pb2 import Trace
+
+    try:
+        trace = Trace.FromString(path.read_bytes())
+    except DecodeError as error:
+        raise ValueError('Invalid Perfetto recording') from error
+    pids, sequences, events = set(), set(), []
+    complete = False
+    for packet in trace.packet:
+        # The first packet on each writer sequence can carry a discontinuity flag.
+        seq = packet.trusted_packet_sequence_id
+        if packet.previous_packet_dropped and seq in sequences:
+            raise ValueError('Perfetto packet loss')
+        sequences.add(seq)
+        if packet.HasField('trace_stats'):
+            stats = packet.trace_stats
+            if (stats.chunks_discarded or stats.invalid_packets or stats.flushes_failed
+                    or stats.patches_discarded
+                    or any(b.chunks_overwritten or b.chunks_discarded or b.trace_writer_packet_loss
+                           for b in stats.buffer_stats)):
+                raise ValueError('Perfetto trace buffer loss')
+            complete = bool(stats.buffer_stats and stats.flushes_succeeded)
+        if packet.ftrace_events.lost_events or packet.ftrace_events.error or any(
+                c.overrun or c.commit_overrun or c.dropped_events for c in packet.ftrace_stats.cpu_stats):
+            raise ValueError('Kernel trace events lost')
+        for process in packet.process_tree.processes:
+            if process.cmdline and process.cmdline[0] == APP:
+                pids.add(process.pid)
+        for event in packet.ftrace_events.event:
+            if event.HasField('print'):
+                events.append((event.timestamp, event.pid, event.print.buf.rstrip()))
+    if not complete or not pids:
+        raise ValueError('Missing trace statistics or sample process')
+    return slices(events, pids)
+
+
+def slices(events, pids):
+    # Ftrace bundles are per CPU. A thread can migrate between a begin and end.
+    stacks, spans = defaultdict(list), []
+    for ts, tid, line in sorted(events, key=lambda event: event[0]):
+        tag, _, rest = line.partition('|')
+        pid, _, name = rest.partition('|')
+        if tag == 'B' and pid.isdigit():
+            stacks[tid].append((int(pid), name, ts))
+        elif tag == 'E' and stacks[tid]:
+            owner, label, start = stacks[tid].pop()
+            if owner in pids and label.startswith('ffmpeg.'):
+                spans.append((owner, label[7:], start, ts))
+    # A pending buffer wait can be terminated by app teardown after the window.
+    if any(pid in pids and name == 'ffmpeg.' + WINDOW for stack in stacks.values()
+           for pid, name, _ in stack):
+        raise ValueError('Incomplete FFmpeg trace slice')
+    return spans
+
+
+def summarize(spans, renderer, rendered):
+    windows = [s for s in spans if s[1] == WINDOW]
+    if len(windows) != 1 or windows[0][3] - windows[0][2] < 30_000_000_000:
+        raise ValueError('Expected one complete 30 s playback window')
+    pid, _, begin, end = windows[0]
+    stages = STAGES[renderer]
+    other = STAGES['gles' if renderer == 'cpu' else 'cpu']
+    samples = {name: [] for name in (*COMMON, *stages, 'waitForBuffer')}
+    for owner, name, start, stop in spans:
+        if owner != pid or not begin <= start <= stop <= end:
+            continue
+        if name in other:
+            raise ValueError('Mixed renderer paths')
+        if name in samples:
+            samples[name].append(stop - start)
+    if any(not samples[name] for name in (*COMMON, *stages)):
+        raise ValueError('Missing decoder or renderer samples')
+    # Media3 reads counters just inside the window, one frame can straddle either edge.
+    if rendered <= 0 or abs(len(samples[stages[1]]) - rendered) > 2:
+        raise ValueError('Trace presentation count disagrees with Media3')
+    if any(len(samples[name]) < rendered - 2 for name in (*COMMON, stages[0])):
+        raise ValueError('Too few decoder or conversion samples for the 30 fps fixture')
+    metrics = {'window_ms': (end - begin) / 1e6}
+    for name, values in samples.items():
+        ordered = sorted(values)
+        metrics[name + '_count'] = len(ordered)
+        for pct in (50, 95):
+            key = f'{name}_p{pct}_ms'
+            metrics[key] = ordered[math.ceil(len(ordered) * pct / 100) - 1] / 1e6 if ordered else None
+    return metrics

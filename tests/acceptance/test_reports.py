@@ -31,6 +31,19 @@ class ReportTests(unittest.TestCase):
             self.assertIn('A&#124;B<br>&lt;error&gt;', md)
             self.assertIn('case.0 | PASS | yes', md)
 
+    def test_playback_sections(self):
+        data = record('PASS')
+        row = data['results'][0]
+        row['id'] = 'device.playback-trace'
+        row['metrics'] = dict(window_ms=30001, send_count=800, send_p50_ms=.01,
+                              send_p95_ms=.03, waitForBuffer_count=0,
+                              waitForBuffer_p50_ms=None, waitForBuffer_p95_ms=None)
+        with tempfile.TemporaryDirectory() as tmp:
+            write_reports(Path(tmp), data)
+            md = (Path(tmp) / 'report.md').read_text()
+            self.assertIn('| send | 800 | 0.0100 | 0.0300 |', md)
+            self.assertIn('| waitForBuffer | 0 | — | — |', md)
+
     def test_compare(self):
         old, new = record('PASS', 'PASS', 'FAIL'), record('PASS', 'BLOCKED')
         new['results'][0]['metrics'] = {'cpu_ms': 75, 'new': 2}

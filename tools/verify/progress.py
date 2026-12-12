@@ -26,13 +26,15 @@ def inspect(folder):
     rows = load(result)['results'] if result.is_file() else []
     report = dict(run_id=folder.name, profile=plan['profile'], renderer=plan.get('renderer', 'cpu'),
                   results={row['id']: row['status'] for row in rows})
-    for case in ('device.playback-soak', 'device.playback-quick'):
+    for case in ('device.playback-soak', 'device.playback-quick', 'device.playback-trace'):
         log = folder / 'logs' / (case + '.log')
         if not log.is_file():
             continue
         row = next((row for row in rows if row['id'] == case), None)
         if row and row.get('log_sha256') and sha(log) != row['log_sha256']:
             raise ValueError('Playback log checksum mismatch')
+        if row and row.get('trace_sha256') and sha(folder / 'metrics/playback.perfetto-trace') != row['trace_sha256']:
+            raise ValueError('Playback trace checksum mismatch')
         with log.open(errors='replace') as stream:
             series = list(samples(stream))
         report.update(case=case, status=row['status'] if row else 'UNFINISHED',
