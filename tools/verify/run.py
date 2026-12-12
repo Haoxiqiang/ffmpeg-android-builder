@@ -10,6 +10,7 @@ import platform
 import re
 import shutil
 import signal
+from statistics import median
 import subprocess
 import sys
 import time
@@ -69,12 +70,14 @@ def previous(case, key):
     return None
 
 
-def jni_evidence(text, quick=False):
+def jni_evidence(text, quick=False, continuity=False):
     """Reconstruct a complete JNI run from instrumentation output alone."""
     if re.findall(r'^INSTRUMENTATION_RESULT: summary=(.*)$', text, re.M) != ['PASS']:
         raise ValueError('Missing or ambiguous JNI completion')
     samples = [json.loads(line) for line in re.findall(
         r'^INSTRUMENTATION_STATUS: jni_sample=(.+)$', text, re.M)]
+    if continuity:
+        return samples, continuity_metrics(text, samples)
     if quick:
         trends.validate_samples(samples, 3)
         metrics = {'cancel_max_ms': max(row['cancel_max_ms'] for row in samples)}
@@ -89,6 +92,35 @@ def jni_evidence(text, quick=False):
             raise ValueError(f'Incomplete or ambiguous JNI evidence for {key}')
         metrics[key] = expected
     return samples, metrics
+
+
+def continuity_metrics(text, samples):
+    """Two full workloads in a single instrumentation process, never calibration inputs."""
+    events = re.findall(r'^INSTRUMENTATION_STATUS: jni_(sample|phase)=(.*)$', text, re.M)
+    layout = ['phase'] + ['sample'] * 21 + ['phase']
+    if [kind for kind, _ in events] != layout * 2:
+        raise ValueError('Incomplete JNI continuity phases')
+    markers = [value for kind, value in events if kind == 'phase']
+    pid = None
+    last = -1
+    for marker, label in zip(markers, ('1:begin', '1:end', '2:begin', '2:end')):
+        match = re.fullmatch(label + r':([1-9]\d*):(\d+)', marker)
+        if not match or (pid and pid != match[1]) or int(match[2]) < last:
+            raise ValueError('Unexpected JNI phase, PID or timestamp')
+        pid, last = match[1], int(match[2])
+    counts = dict(jni_round=100, jni_commands=1000, jni_cancel_running=100,
+                  jni_cancel_queued=100, jni_cancel_released=100, jni_samples=21)
+    metrics = {key: 2 * value for key, value in counts.items()}
+    for phase, group in enumerate((samples[:21], samples[21:]), 1):
+        for key, value in counts.items():
+            pattern = rf'^INSTRUMENTATION_RESULT: phase{phase}_{key}=(.*)$'
+            if re.findall(pattern, text, re.M) != [str(value)]:
+                raise ValueError(f'Incomplete JNI phase {phase}: {key}')
+        metrics.update({f'phase{phase}_{k}': v for k, v in trends.summarize(group).items()})
+    for key in trends.RESOURCES:
+        metrics[key + '_tail_delta'] = (median(s[key] for s in samples[-5:])
+                                        - median(s[key] for s in samples[16:21]))
+    return metrics
 
 
 @contextmanager
@@ -221,14 +253,15 @@ def _execute(case, command, log, deadline, env=None):
                     for series in samples.values()):
                 return 'FAIL', 'Incomplete benchmark samples', metrics
             save(log.parent.parent / ('metrics/' + case + '.json'), samples)
-        if case in ('device.jni-quick', 'device.jni-soak'):
+        if case in ('device.jni-quick', 'device.jni-soak', 'device.jni-continuity'):
             quick = case == 'device.jni-quick'
+            continuity = case == 'device.jni-continuity'
             try:
-                samples, measured = jni_evidence(text, quick)
+                samples, measured = jni_evidence(text, quick, continuity)
                 metrics.update(measured)
             except ValueError as error:
                 return 'FAIL', str(error), metrics
-            filename = 'jni-quick.json' if quick else 'jni.json'
+            filename = case.split('.')[1] + '.json' if quick or continuity else 'jni.json'
             save(log.parent.parent / 'metrics' / filename, samples)
         limits = load(Path('tests/acceptance/thresholds.json'))[case.replace('playback-trace', 'playback-quick')]
         for bound, checks in limits.items():
@@ -347,7 +380,8 @@ def run(opts, planning=False, force=False):
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
     short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {
-        'device.ktx', 'device.playback-matrix', 'device.playback-trace', 'device.surface-cpu', 'device.saf', 'device.saf-picker'
+        'device.ktx', 'device.playback-matrix', 'device.playback-trace', 'device.surface-cpu', 'device.saf',
+        'device.saf-picker', 'device.jni-continuity'
     }
     bounded = opts['suite'] == 'jni-calibration' or (bool(cases) and set(cases) <= short_cases)
     # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.

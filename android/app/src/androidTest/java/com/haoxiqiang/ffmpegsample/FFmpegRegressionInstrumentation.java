@@ -80,7 +80,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             }
             return;
         }
-        boolean jni = "jni-soak".equals(suite) || "jni-quick".equals(suite);
+        boolean jni = "jni-continuity".equals(suite) || "jni-soak".equals(suite) || "jni-quick".equals(suite);
         if (!benchmark && !"benchmark-long".equals(suite) && !jni) {
             result.putString("media3_renderer", useGl ? "gles" : "cpu");
         }
@@ -113,7 +113,20 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                     }
                     if (errors > 0) throw new AssertionError(errors + " playback failures");
                 } else if (jni) {
-                    new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a")).run(result, "jni-quick".equals(suite));
+                    JniSoak workload = new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a"));
+                    if ("jni-continuity".equals(suite)) {
+                        for (int phase = 1; phase <= 2; phase++) {
+                            Bundle counts = new Bundle();
+                            markPhase(phase, "begin");
+                            workload.run(counts, false);
+                            markPhase(phase, "end");
+                            for (String key : counts.keySet()) {
+                                result.putInt("phase" + phase + "_" + key, counts.getInt(key));
+                            }
+                        }
+                    } else {
+                        workload.run(result, "jni-quick".equals(suite));
+                    }
                 } else {
                     File clip = null;
                     if (traceClip != null && !"sample".equals(traceClip)) {
@@ -215,6 +228,13 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         result.putString("summary", failures == 0 ? "PASS" : "FAIL");
         result.putInt("failures", failures);
         finish(failures == 0 ? RESULT_OK : RESULT_FAILED, result);
+    }
+
+    private void markPhase(int phase, String event) {
+        Bundle status = new Bundle();
+        status.putString("jni_phase", phase + ":" + event + ":" + android.os.Process.myPid()
+                + ":" + SystemClock.elapsedRealtime());
+        sendStatus(1, status);
     }
 
     private void measureLong(Bundle result, File target) throws IOException {

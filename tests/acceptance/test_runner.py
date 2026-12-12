@@ -198,6 +198,19 @@ class RunnerTests(unittest.TestCase):
             execute.assert_not_called()
             self.assertEqual(report['results'][0]['status'], 'BLOCKED')
 
+    def test_continuity_is_a_separate_fresh_diagnostic(self):
+        self.assertNotIn('device.jni-continuity', runner.expand('release', 'default'))
+        self.assertNotIn('device.jni-continuity', runner.expand('daily', 'default'))
+        with patch.object(runner, 'execute', return_value=('PASS', '', {})) as execute:
+            for selector in (('--suite', 'jni-continuity'), ('--case', 'device.jni-continuity')):
+                start = runner.time.monotonic()
+                report = self.invoke('run', *selector)
+                row, = report['results']
+                self.assertEqual(row['id'], 'device.jni-continuity')
+                self.assertFalse(row['reused'])
+                self.assertAlmostEqual(execute.call_args.args[3] - start, 540, delta=5)
+            self.assertEqual(execute.call_count, 2)
+
     def test_benchmark_and_soak_always_execute(self):
         args = ('run', '--case', 'device.benchmark', '--case', 'device.jni-soak',
                 '--case', 'device.playback-soak', '--case', 'device.playback-trace')

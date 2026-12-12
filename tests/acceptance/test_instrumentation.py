@@ -8,6 +8,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/verify'))
 import run
+import progress
 
 
 class InstrumentationTests(unittest.TestCase):
@@ -27,6 +28,51 @@ class InstrumentationTests(unittest.TestCase):
         if case == 'regression':
             command += ['regression', renderer]
         return run.execute('device.' + case, command, log)
+
+    def test_jni_continuity_requires_two_complete_phases_in_one_process(self):
+        fields = {}
+        status = []
+        for phase in (1, 2):
+            status.append(f'jni_phase={phase}:begin:123:{phase * 100}')
+            for i in range(21):
+                sample = dict(commands=i * 50, cancel_max_ms=i,
+                              **dict.fromkeys(run.trends.RESOURCES, 100 - phase + i))
+                status.append('jni_sample=' + json.dumps(sample))
+            status.append(f'jni_phase={phase}:end:123:{phase * 100 + 90}')
+            counts = dict(jni_commands=1000, jni_round=100, jni_cancel_running=100,
+                          jni_cancel_queued=100, jni_cancel_released=100, jni_samples=21)
+            fields.update({f'phase{phase}_{key}': value for key, value in counts.items()})
+        text = ''.join(f'INSTRUMENTATION_STATUS: {s}\nINSTRUMENTATION_STATUS_CODE: 1\n' for s in status)
+        verdict, reason, metrics = self.replay('jni-continuity', fields, text)
+        self.assertEqual(verdict, 'PASS', reason)
+        self.assertEqual(metrics['jni_commands'], 2000)
+        self.assertEqual(metrics['phase2_native_heap_bytes_growth'], 5)
+        self.assertEqual(metrics['native_heap_bytes_tail_delta'], -1)
+        samples = run.load(self.directory / 'metrics/jni-continuity.json')
+        self.assertEqual(len(samples), 42)
+        self.assertEqual([s['commands'] for s in samples[20:22]], [1000, 0])
+
+        case = 'device.jni-continuity'
+        path = self.directory / 'logs' / (case + '.log')
+        log = (self.directory / 'logs/jni-continuity.log').read_text()
+        path.write_text(log)
+        row = dict(id=case, log_sha256=run.sha(path), status='PASS', metrics=metrics)
+        report = progress.jni_progress(self.directory, case, row)
+        self.assertEqual(report['latest']['commands'], 2000)
+        self.assertEqual(report['boundary_delta']['native_heap_bytes'], -21)
+        self.assertEqual([s['through_commands'] for s in report['window_medians']],
+                         [500, 750, 1000, 1250, 1500, 1750, 2000])
+        self.assertEqual(report['window_medians'][3]['fds'], 101)
+        for bad in (log.replace('2:begin:123', '2:begin:124'),
+                    log.replace('2:begin:123:200', '2:begin:123:180'),
+                    log.replace('1:end:', '2:end:'),
+                    log.replace('phase2_jni_cancel_released=100', 'phase2_jni_cancel_released=99'),
+                    log.replace('jni_sample=', 'missing=', 1),
+                    log + 'INSTRUMENTATION_RESULT: phase1_jni_samples=21\n'):
+            with self.assertRaises(ValueError):
+                run.jni_evidence(bad, continuity=True)
+        with self.assertRaises(ValueError):
+            run.jni_evidence(log)
 
     def test_saf_api_gate(self):
         fields = dict(saf_checks=13, saf='PASS', saf_stall='PASS', saf_media_store='UNAVAILABLE_API_29')

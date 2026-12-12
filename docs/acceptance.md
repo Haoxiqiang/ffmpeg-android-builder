@@ -50,6 +50,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | ktx | 校验独立 Kotlin 消费 APK 的核心库和样本，在设备上验证协程和取消 |
 | regression | 已构建 APK 的功能回归和 30 秒播放循环，含两次播放器重建和四次 Seek |
 | jni-calibration | [单轮 JNI 校准](#jni-资源基线)，9 分钟预算，每次实跑，不启动播放器 |
+| jni-continuity | [同进程 JNI 诊断](#同进程-jni-诊断)，连续两轮共 2,000 条命令，9 分钟预算 |
 | soak | JNI 混合命令与取消，播放器和 Surface 重建、500 次 Seek、连续播放两小时 |
 | benchmark | 短素材和循环至约 60 秒的转封装、Opus 转 AAC |
 | full | 当前 Profile 的静态、构建、打包、回归、长稳和基准测试 |
@@ -272,6 +273,27 @@ python3 tools/verify/run.py baseline "$run1" "$run2" "$run3" > /tmp/jni-baseline
 
 无基线时普通测量标注未校准。发布预检发现基线缺失或无效时返回 BLOCKED，
 不安装 APK。发布过程中任何用例失败或受阻，尚未开始的用例均标记为 BLOCKED。
+
+### 同进程 JNI 诊断
+
+若几次校准都出现增长，先用同一进程再跑一轮，观察增长是否延续。需要重新构建包含
+`jni-continuity` 的测试 APK。此用例每次实跑，独立于日常回归、校准和发布套件。
+
+```bash
+python3 tools/verify/run.py run --suite jni-continuity --serial "$ANDROID_SERIAL"
+python3 tools/verify/progress.py "$run_id" --jni --series
+```
+
+一次 instrumentation 内连续两次调用同一套 JNI 负载。两轮之间不重装 APK、不重启进程。
+检查四个起止标记的顺序、进程号和时间，每轮单独核对 1,000 条命令、100 组取消及 21 组采样。
+`metrics/jni-continuity.json` 按原始顺序保留 42 组采样。进度查询以累计命令数显示，
+第 1,000 条处有两条记录，分别为第一轮结束和第二轮开始。`boundary_delta`
+记录这两次即时采样的差值，包括第二轮重新准备输入和测试对象的开销。
+
+查看 `window_medians` 时，先比较第 1,000 和 2,000 条处的中位数。
+`*_tail_delta` 是两轮最后 250 条命令的中位数之差，正数表示第二轮更高。
+再对照第二轮各窗口，区分边界跳升和连续增长。`phase1_*`、`phase2_*` 的增长值按原校准
+算法各自计算。通过仅说明负载和采样完整，两轮共用进程，均不能作为独立校准记录。
 
 ## 扩展播放样本
 

@@ -24,6 +24,8 @@ def samples(stream):
 
 def jni_progress(folder, case, row):
     quick = case == 'device.jni-quick'
+    continuity = case == 'device.jni-continuity'
+    target = 2000 if continuity else 100 if quick else 1000
     path = folder / 'logs' / (case + '.log')
     if row and row.get('log_sha256') != sha(path):
         raise ValueError('JNI log checksum mismatch')
@@ -39,23 +41,34 @@ def jni_progress(folder, case, row):
         elif line == 'INSTRUMENTATION_STATUS_CODE: 1' and pending is not None:
             series.append(json.loads(pending))
             pending = None
-    trends.validate_samples(series, len(series))
-    if len(series) > (3 if quick else 21):
+    if len(series) > target // 50 + (2 if continuity else 1):
         raise ValueError('Too many JNI samples')
+    for offset in range(0, len(series), 21):
+        group = series[offset:offset + 21]
+        trends.validate_samples(group, len(group))
     if row and row['status'] == 'PASS':
-        verified, measured = jni_evidence(text, quick=quick)
-        saved = load(folder / 'metrics' / ('jni-quick.json' if quick else 'jni.json'))
+        verified, measured = jni_evidence(text, quick=quick, continuity=continuity)
+        filename = case.split('.')[1] + '.json' if quick or continuity else 'jni.json'
+        saved = load(folder / 'metrics' / filename)
         if (verified != series or fingerprint(series) != fingerprint(saved)
                 or any(row['metrics'].get(k) != v for k, v in measured.items())):
             raise ValueError('JNI measurements differ from log')
     windows = []
-    for start in (6, 11, 16):
+    # Keep both boundary samples, but count the second phase's commands cumulatively.
+    if continuity:
+        series = [dict(s, phase=1 + i // 21, commands=s['commands'] + (i // 21) * 1000)
+                  for i, s in enumerate(series)]
+    # Skip only the initial warmup and the repeated boundary sample at index 21.
+    for start in (*range(6, 21, 5), *range(22, len(series), 5)):
         group = series[start:start + 5]
         if len(group) == 5:
             windows.append(dict(through_commands=group[-1]['commands'],
                                 **{k: median(s[k] for s in group) for k in trends.RESOURCES}))
-    return dict(samples=series, latest=series[-1] if series else {},
-                target_commands=100 if quick else 1000, window_medians=windows)
+    result = dict(samples=series, latest=series[-1] if series else {},
+                  target_commands=target, window_medians=windows)
+    if continuity and len(series) >= 22:
+        result['boundary_delta'] = {k: series[21][k] - series[20][k] for k in trends.RESOURCES}
+    return result
 
 
 def inspect(folder, reanalyze=False, jni=False):
@@ -64,7 +77,7 @@ def inspect(folder, reanalyze=False, jni=False):
     rows = load(result)['results'] if result.is_file() else []
     report = dict(run_id=folder.name, profile=plan['profile'], renderer=plan.get('renderer', 'cpu'),
                   results={row['id']: row['status'] for row in rows})
-    cases = ('device.jni-soak', 'device.jni-quick')
+    cases = ('device.jni-continuity', 'device.jni-soak', 'device.jni-quick')
     if reanalyze:
         cases = ('device.playback-trace',)
     elif not jni:

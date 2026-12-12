@@ -20,6 +20,7 @@
     "min": {"media3_rendered_frames": 1, "media3_dropped_frames": 0, "media3_keyframe_skips": 0, "media3_player_cycles": 100, "media3_seek_count": 500, "media3_lifecycle_cycles": 100, "media3_surface_cycles": 100, "media3_playback_ms": 7200000}
   },
   "device.jni-quick": {"min": {"jni_commands": 100, "jni_cancel_running": 10, "jni_cancel_queued": 10, "jni_cancel_released": 10, "jni_samples": 3}},
+  "device.jni-continuity": {"min": {"jni_commands": 2000, "jni_samples": 42, "jni_cancel_released": 200}},
   "device.jni-soak": {"min": {"jni_commands": 1000, "jni_cancel_running": 100, "jni_cancel_queued": 100, "jni_cancel_released": 100, "jni_samples": 21}},
   "device.benchmark-long": {"min": {"remux60_median_ms": 0, "aac60_median_ms": 0, "remux60_median_cpu_ms": 0, "aac60_median_cpu_ms": 0}},
   "device.benchmark": {"min": {"remux_median_ms": 0, "aac_median_ms": 0}}
