@@ -44,6 +44,16 @@ class ReportTests(unittest.TestCase):
         self.assertIn('not comparable', compare(old, new))
         self.assertNotIn('%', compare(old, new))
 
+    def test_mixed_drop_count_methods(self):
+        old, new = record('PASS'), record('PASS')
+        old['results'][0]['metrics'] = {'media3_dropped_frames': 50}
+        new['results'][0]['metrics'] = {'media3_dropped_frames': 7, 'media3_rendered_frames': 895}
+        for a, b in [(old, new), (new, old)]:
+            self.assertIn('batched notifications', compare(a, b))
+            self.assertNotIn('%', compare(a, b))
+        old['results'][0]['metrics']['media3_rendered_frames'] = 850
+        self.assertIn('-86.00%', compare(old, new))
+
     def test_zero_baseline_and_boolean(self):
         a, b = record('PASS'), record('PASS')
         a['results'][0]['metrics'] = {'ms': 0, 'ok': True}

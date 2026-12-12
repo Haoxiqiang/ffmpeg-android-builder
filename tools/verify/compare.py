@@ -25,7 +25,10 @@ def compare(before: dict, after: dict) -> str:
         for key in sorted(x.keys() | y.keys()):
             first, last = x.get(key, 'MISSING'), y.get(key, 'MISSING')
             line = f'  {key}  {first} -> {last}'
-            if (comparable and was == now == 'PASS' and _numeric(first) and _numeric(last)
+            if (key == 'media3_dropped_frames' and key in x and key in y
+                    and ('media3_rendered_frames' in x) != ('media3_rendered_frames' in y)):
+                line += ' (not comparable: batched notifications vs decoder counters)'
+            elif (comparable and was == now == 'PASS' and _numeric(first) and _numeric(last)
                     and first != 0):
                 line += f' ({(last - first) / abs(first):+.2%})'
             lines.append(line)

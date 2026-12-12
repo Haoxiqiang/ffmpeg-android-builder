@@ -37,8 +37,15 @@ class InstrumentationTests(unittest.TestCase):
     def test_quick_cannot_satisfy_soak(self):
         fields = dict(media3_clock_p95_ms=28, media3_player_cycles=2, media3_seek_count=4,
                       media3_lifecycle_cycles=2, media3_surface_cycles=2, media3_playback_ms=30000)
-        self.assertEqual(self.replay('playback-quick', fields)[0], 'PASS')
+        self.assertEqual(self.replay('playback-quick', fields)[0], 'FAIL')
+        fields.update(media3_rendered_frames=895, media3_dropped_frames=7, media3_keyframe_skips=0)
+        verdict, _, metrics = self.replay('playback-quick', fields)
+        self.assertEqual(verdict, 'PASS')
+        self.assertEqual(metrics['media3_dropped_frames'], 7)
         self.assertEqual(self.replay('playback-soak', fields)[0], 'FAIL')
+        for key, value in [('media3_rendered_frames', 0), ('media3_dropped_frames', -1),
+                           ('media3_keyframe_skips', -1)]:
+            self.assertEqual(self.replay('playback-quick', {**fields, key: value})[0], 'FAIL')
 
     def test_short_jni_is_not_soak(self):
         fields = dict(jni_commands=100, jni_cancel_running=10, jni_cancel_queued=10, jni_samples=3)

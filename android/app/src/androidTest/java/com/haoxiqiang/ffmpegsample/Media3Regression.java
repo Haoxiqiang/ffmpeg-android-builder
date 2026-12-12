@@ -16,6 +16,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.DecoderCounters;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.ui.PlayerView;
@@ -40,7 +41,7 @@ final class Media3Regression implements AnalyticsListener {
     private String video, audio;
     private boolean advancing, firstFrame;
     private volatile long lastPtsMs = -1;
-    private long droppedFrames, startedMs, firstFrameMs;
+    private long startedMs, firstFrameMs;
 
     Media3Regression(Instrumentation instrumentation, boolean useGl) {
         this.useGl = useGl;
@@ -59,9 +60,6 @@ final class Media3Regression implements AnalyticsListener {
     }
     @Override public void onAudioPositionAdvancing(EventTime t, long at) {
         advancing = true;
-    }
-    @Override public void onDroppedVideoFrames(EventTime t, int count, long elapsedMs) {
-        droppedFrames += count;
     }
 
     private <T> T main(Callable<T> call) throws Exception {
@@ -129,7 +127,6 @@ final class Media3Regression implements AnalyticsListener {
             video = audio = null;
             firstFrame = advancing = false;
             lastPtsMs = -1;
-            droppedFrames = 0;
             p.addAnalyticsListener(this);
             p.setVideoFrameMetadataListener((us, release, format, mediaFormat) -> lastPtsMs = us / 1000);
             startedMs = SystemClock.elapsedRealtime();
@@ -258,12 +255,18 @@ final class Media3Regression implements AnalyticsListener {
             ExoPlayer player = screen.getPlayer();
             player.setRepeatMode(Player.REPEAT_MODE_ONE);
             player.seekTo(0);
-            droppedFrames = 0;
             player.play();
             return null;
         });
         await("loop start", p -> p.isPlaying() && p.getCurrentPosition() >= 2000
                 && p.getDuration() > 0);
+        // AnalyticsListener batches drops. Count decoder buffers only after warmup.
+        DecoderCounters counters = main(() -> screen.getPlayer().getVideoDecoderCounters());
+        check(counters != null, "Missing loop decoder counters");
+        counters.ensureUpdated();
+        int renderedStart = counters.renderedOutputBufferCount;
+        int droppedStart = counters.droppedBufferCount;
+        int skipsStart = counters.droppedToKeyframeCount;
         long start = SystemClock.elapsedRealtime();
         long videoAt = start, clockAt = start, previousPts = -1, played = 0;
         long position = main(() -> screen.getPlayer().getCurrentPosition());
@@ -276,7 +279,12 @@ final class Media3Regression implements AnalyticsListener {
             long[] sample = main(() -> {
                 ExoPlayer p = screen.getPlayer();
                 if (p.getPlayerError() != null) throw p.getPlayerError();
-                return new long[]{lastPtsMs, p.getCurrentPosition(), p.getDuration(), droppedFrames};
+                check(p.getVideoDecoderCounters() == counters, "Loop decoder counters replaced");
+                counters.ensureUpdated();
+                return new long[]{lastPtsMs, p.getCurrentPosition(), p.getDuration(),
+                        counters.renderedOutputBufferCount - renderedStart,
+                        counters.droppedBufferCount - droppedStart,
+                        counters.droppedToKeyframeCount - skipsStart};
             });
             long now = SystemClock.elapsedRealtime();
             check(now - videoAt < 5000 && now - clockAt < 5000, "Playback stalled at " + played);
@@ -309,9 +317,11 @@ final class Media3Regression implements AnalyticsListener {
                 lastFd = count;
                 nextSample += 5000;
             }
+            result.putLong("media3_playback_ms", played);
+            result.putLong("media3_rendered_frames", sample[3]);
+            result.putLong("media3_dropped_frames", sample[4]);
+            result.putLong("media3_keyframe_skips", sample[5]);
             if (played >= nextReport) {
-                result.putLong("media3_playback_ms", played);
-                result.putLong("media3_dropped_frames", sample[3]);
                 instrumentation.sendStatus(1, new Bundle(result));
                 nextReport += 30000;
             }
