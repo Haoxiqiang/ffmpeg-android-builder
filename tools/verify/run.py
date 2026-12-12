@@ -80,7 +80,8 @@ def jni_evidence(text, quick=False):
         metrics = trends.summarize(samples)
     commands = 100 if quick else 1000
     for key, expected in (('jni_commands', commands), ('jni_cancel_running', commands // 10),
-                          ('jni_cancel_queued', commands // 10), ('jni_samples', len(samples))):
+                          ('jni_cancel_queued', commands // 10), ('jni_cancel_released', commands // 10),
+                          ('jni_samples', len(samples))):
         values = re.findall(rf'^INSTRUMENTATION_RESULT: {key}=(.*)$', text, re.M)
         if values != [str(expected)]:
             raise ValueError(f'Incomplete or ambiguous JNI evidence for {key}')
@@ -195,6 +196,11 @@ def perform(case, opts, data, folder, force, deadline=None):
         if cached:
             src, original = cached
             shutil.copyfile(src / row['log'], log)
+            if case == 'device.jni-quick':
+                samples, measured = jni_evidence(log.read_text(errors='replace'), quick=True)
+                if any(original['metrics'].get(k) != v for k, v in measured.items()):
+                    raise Blocked('Cached JNI metrics differ from log')
+                save(folder / 'metrics/jni-quick.json', samples)
             row.update(status='PASS', reused=True, source_run=src.name, metrics=original['metrics'])
         else:
             # A failed or interrupted retest invalidates any earlier green result.
@@ -288,7 +294,8 @@ def run(opts, planning=False, force=False):
 def baseline_identity(snap):
     native = snap['native'][0]
     return dict(device=snap['device'], profile=native['profile'], api=native['androidApi'],
-                fixtures=snap['fixtures'], rules=snap['files']['tools/verify/trends.py'])
+                fixtures=snap['fixtures'], cancellation='output-fd-and-join-v1',
+                rules=snap['files']['tools/verify/trends.py'])
 
 
 def baseline(run_ids):

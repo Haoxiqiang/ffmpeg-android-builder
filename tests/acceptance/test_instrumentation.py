@@ -48,7 +48,8 @@ class InstrumentationTests(unittest.TestCase):
             self.assertEqual(self.replay('playback-quick', {**fields, key: value})[0], 'FAIL')
 
     def test_short_jni_is_not_soak(self):
-        fields = dict(jni_commands=100, jni_cancel_running=10, jni_cancel_queued=10, jni_samples=3)
+        fields = dict(jni_commands=100, jni_cancel_running=10, jni_cancel_queued=10,
+                      jni_cancel_released=10, jni_samples=3)
         status = self.jni_samples(100)
         self.assertEqual(self.replay('jni-quick', fields, status)[0], 'PASS')
         self.assertEqual(len(run.load(self.directory / 'metrics/jni-quick.json')), 3)
@@ -56,6 +57,9 @@ class InstrumentationTests(unittest.TestCase):
         for invalid in ('', status.replace('"commands": 50', '"commands": 0'),
                         status.replace('"fds": 101', '"fds": 0')):
             self.assertEqual(self.replay('jni-quick', fields, invalid)[0], 'FAIL')
+        fields['jni_cancel_released'] = 9
+        self.assertEqual(self.replay('jni-quick', fields, status)[0], 'FAIL')
+        fields['jni_cancel_released'] = 10
         fields['jni_cancel_queued'] = 9
         self.assertEqual(self.replay('jni-quick', fields, status)[0], 'FAIL')
 
@@ -68,7 +72,8 @@ class InstrumentationTests(unittest.TestCase):
         return status
 
     def test_jni_requires_all_samples(self):
-        fields = dict(jni_commands=1000, jni_samples=21, jni_cancel_running=100, jni_cancel_queued=100)
+        fields = dict(jni_commands=1000, jni_samples=21, jni_cancel_running=100, jni_cancel_queued=100,
+                      jni_cancel_released=100)
         status = self.jni_samples(1000)
         self.assertEqual(self.replay('jni-soak', fields)[0], 'FAIL')
         verdict, _, metrics = self.replay('jni-soak', fields, status)

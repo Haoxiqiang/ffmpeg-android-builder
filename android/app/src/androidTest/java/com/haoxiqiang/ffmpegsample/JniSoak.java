@@ -3,6 +3,9 @@ package com.haoxiqiang.ffmpegsample;
 import android.os.Bundle;
 import android.os.Debug;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 
 import com.haoxiqiang.ffmpeg.FFmpeg;
 
@@ -52,6 +55,7 @@ final class JniSoak {
                 maxCancel = Math.max(maxCancel, cancelRunning(video, true));
                 result.putInt("jni_cancel_running", round);
                 result.putInt("jni_cancel_queued", round);
+                result.putInt("jni_cancel_released", round);
 
                 // Ten sequential invocations per round, excluding the cancellation pair.
                 // Recovery after cancellation, two AAC calls, one bad input, two remuxes,
@@ -91,22 +95,25 @@ final class JniSoak {
         AtomicBoolean queuedCancelled = new AtomicBoolean();
         running.setProgressCallback((key, value) -> {
             if ("progress".equals(key) && "continue".equals(value)) {
-                started.countDown();
                 if (queuedCancelled.get()) continued.countDown();
+                started.countDown();
             }
         });
         FutureTask<FFmpeg.Result> active = new FutureTask<>(running::execute);
         Thread worker = new Thread(active, "jni-active");
+        Thread queuedThread = null;
+        long elapsed;
         worker.start();
         try {
             check(started.await(5, TimeUnit.SECONDS), "Missing progress before cancel");
+            check(!active.isDone() && outputOpen(output), "Missing open output before cancel");
             if (testQueue) {
                 FFmpeg.Session waiting = FFmpeg.createSession(new String[]{"-version"});
                 AtomicInteger callbacks = new AtomicInteger();
                 waiting.setLogCallback((level, message) -> callbacks.incrementAndGet());
                 waiting.setProgressCallback((key, value) -> callbacks.incrementAndGet());
                 FutureTask<FFmpeg.Result> queued = new FutureTask<>(waiting::execute);
-                Thread queuedThread = new Thread(queued, "jni-queued");
+                queuedThread = new Thread(queued, "jni-queued");
                 queuedThread.start();
                 try {
                     long deadline = SystemClock.elapsedRealtime() + 5000;
@@ -120,20 +127,41 @@ final class JniSoak {
                     queuedCancelled.set(true);
                     check(continued.await(5, TimeUnit.SECONDS) && !active.isDone(),
                             "Queued cancellation affected running command");
-                    long elapsed = stop(running, active);
+                    elapsed = stop(running, active);
                     FFmpeg.Result skipped = queued.get(5, TimeUnit.SECONDS);
                     check(skipped.exitCode == FFmpeg.RESULT_CANCELLED && skipped.output.isEmpty()
                             && callbacks.get() == 0, "Cancelled session executed or received callbacks");
-                    return elapsed;
                 } finally {
                     waiting.cancel();
                 }
+            } else {
+                elapsed = stop(running, active);
             }
-            return stop(running, active);
         } finally {
             running.cancel();
             worker.join(10000);
+            if (queuedThread != null) queuedThread.join(5000);
         }
+        check(!worker.isAlive(), "Active worker still running after cancel");
+        check(queuedThread == null || !queuedThread.isAlive(), "Queued worker still running after cancel");
+        check(!outputOpen(output), "Output descriptor leaked after cancel");
+        return elapsed;
+    }
+
+    private static boolean outputOpen(File output) throws Exception {
+        String path = output.getCanonicalPath();
+        File[] descriptors = new File("/proc/self/fd").listFiles();
+        if (descriptors == null) throw new IOException("Cannot read /proc/self/fd");
+        for (File fd : descriptors) {
+            try {
+                String target = Os.readlink(fd.getPath());
+                if (path.equals(target) || (path + " (deleted)").equals(target)) return true;
+            } catch (ErrnoException e) {
+                // The directory descriptor itself closes before we read its link.
+                if (e.errno != OsConstants.ENOENT) throw e;
+            }
+        }
+        return false;
     }
 
     private static long stop(FFmpeg.Session running, FutureTask<FFmpeg.Result> active) throws Exception {

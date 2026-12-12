@@ -1,6 +1,7 @@
 """Exercise the real CLI, archive, reports and cache with disposable case inputs."""
 from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -93,8 +94,20 @@ class RunnerTests(unittest.TestCase):
             execute.assert_not_called()
         self.assertEqual([r['status'] for r in failed['results']], ['BLOCKED', 'BLOCKED'])
 
+    def daily_pass(self, case, command, log, deadline):
+        if case != 'device.jni-quick':
+            return 'PASS', '', {}
+        samples = [dict(commands=i, cancel_max_ms=0, **dict.fromkeys(runner.trends.RESOURCES, 1))
+                   for i in (0, 50, 100)]
+        fields = dict(jni_commands=100, jni_cancel_running=10, jni_cancel_queued=10,
+                      jni_cancel_released=10, jni_samples=3, summary='PASS')
+        log.write_text(''.join('INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(s) + '\n'
+                               for s in samples)
+                       + ''.join(f'INSTRUMENTATION_RESULT: {k}={v}\n' for k, v in fields.items()))
+        return 'PASS', '', runner.jni_evidence(log.read_text(), quick=True)[1]
+
     def test_daily_shares_deadline_and_reuses_only_identical_checks(self):
-        with patch.object(runner, 'execute', return_value=('PASS', '', {})) as execute:
+        with patch.object(runner, 'execute', side_effect=self.daily_pass) as execute:
             first = self.invoke('run', '--suite', 'daily')
             self.assertEqual([r['id'] for r in first['results']],
                              ['device.regression', 'device.playback-quick', 'device.jni-quick'])
@@ -104,6 +117,8 @@ class RunnerTests(unittest.TestCase):
             again = self.invoke('run', '--suite', 'daily')
             self.assertTrue(all(r['reused'] for r in again['results']))
             self.assertEqual(execute.call_count, 3)
+            samples = runner.load(runner.archive(again['run_id']) / 'metrics/jni-quick.json')
+            self.assertEqual([s['commands'] for s in samples], [0, 50, 100])
 
     def test_short_cases_share_budget_even_when_selected_directly(self):
         for case in ('device.jni-quick', 'device.playback-matrix', 'device.ktx',
@@ -127,7 +142,7 @@ class RunnerTests(unittest.TestCase):
                 self.assertIn('Could not stop', Path('timeout.log').read_text())
 
     def test_daily_resume_after_disconnection(self):
-        with patch.object(runner, 'execute', return_value=('PASS', '', {})):
+        with patch.object(runner, 'execute', side_effect=self.daily_pass):
             self.versions['device.playback-quick'] = 'missing'
             partial = self.invoke('run', '--suite', 'daily', exit_code=1)
             self.assertEqual(partial['results'][1]['status'], 'BLOCKED')

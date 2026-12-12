@@ -28,6 +28,11 @@ python3 tools/verify/run.py run --suite daily --abi arm64-v8a --serial emulator-
 `ktx` 时同样适用。预留约 1 分钟清理和归档。超时终止当前用例，
 未启动的用例标记为 BLOCKED。输入一致时仅复用通过的功能用例。
 JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/jni-quick.json`。
+复用时从已校验的日志恢复这三组采样。每轮取消前检查进程是否持有 `cancel.mp4`，
+取消后确认运行线程和排队线程都已退出、输出文件描述符已关闭，再执行下一条命令。
+`jni_cancel_released` 记录通过检查的轮数，短测要求 10 轮，完整测试要求 100 轮。
+旧版 APK 缺少该字段时需重建测试 APK。
+
 短测不能生成 JNI 长稳基线，也不能替代发布前的两小时长稳和性能复测。
 
 ## 套件

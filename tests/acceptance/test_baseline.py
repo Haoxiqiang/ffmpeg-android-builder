@@ -33,7 +33,8 @@ class BaselineTests(unittest.TestCase):
                         **dict.fromkeys(run.trends.RESOURCES, 100 + growth * max(0, (i - 6) // 5)))
                    for i in range(21)]
         run.save(src / 'metrics/jni.json', samples)
-        counts = dict(jni_commands=1000, jni_cancel_running=100, jni_cancel_queued=100, jni_samples=21)
+        counts = dict(jni_commands=1000, jni_cancel_running=100, jni_cancel_queued=100,
+                      jni_cancel_released=100, jni_samples=21)
         log.write_text(''.join('INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(s) + '\n'
                                for s in samples)
                        + ''.join(f'INSTRUMENTATION_RESULT: {k}={v}\n' for k, v in counts.items())
