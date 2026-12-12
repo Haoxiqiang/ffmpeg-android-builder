@@ -12,7 +12,9 @@ import android.view.WindowManager;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
@@ -90,7 +92,7 @@ final class Media3Regression implements AnalyticsListener {
 
     private void launch() {
         Intent intent = new Intent(instrumentation.getTargetContext(), Media3PlayerActivity.class)
-                .putExtra("useGl", useGl).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                .putExtra("autoFallback", true).putExtra("useGl", useGl).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         screen = (Media3PlayerActivity) instrumentation.startActivitySync(intent);
     }
 
@@ -320,6 +322,41 @@ final class Media3Regression implements AnalyticsListener {
         check(drift <= 100, "Video/clock drift " + drift + "ms");
     }
 
+    // Inject the error at the listener boundary, then require actual FFmpeg output.
+    private void checkFallback(Bundle result) throws Exception {
+        pause();
+        ExoPlayer original = main(() -> screen.getPlayer());
+        long position = main(original::getCurrentPosition);
+        String decoder = main(screen::videoDecoderName);
+        check(!decoder.startsWith("ffmpeg") && !decoder.equals("—"), "Expected system decoder");
+        result.putString("media3_system_decoder", decoder);
+        ExoPlaybackException error = main(() -> ExoPlaybackException.createForRenderer(
+                new IllegalStateException("test decoder failure"), "MediaCodecVideoRenderer",
+                0, original.getVideoFormat(), C.FORMAT_HANDLED, false,
+                PlaybackException.ERROR_CODE_DECODING_FAILED));
+        main(() -> {
+            check(screen.onPlaybackFailure(original, error), "Expected recovery");
+            check(!screen.onPlaybackFailure(original, error), "Duplicate recovery");
+            return null;
+        });
+        await("software retry", p -> p != null && p != original
+                && p.getPlaybackState() == Player.STATE_READY && p.getVideoDecoderCounters() != null
+                && p.getVideoDecoderCounters().renderedOutputBufferCount > 0);
+        main(() -> {
+            ExoPlayer p = screen.getPlayer();
+            check(!p.getPlayWhenReady() && Math.abs(p.getCurrentPosition() - position) < 150,
+                    "Retry lost pause or position");
+            check(screen.effectiveMode() == DecoderMode.PREFER_FFMPEG
+                    && !screen.onPlaybackFailure(original, error)
+                    && !screen.onPlaybackFailure(p, error), "Repeated retry");
+            check(screen.videoDecoderName().startsWith("ffmpeg"), "Retry decoder " + screen.videoDecoderName());
+            result.putString("media3_retry_decoder", screen.videoDecoderName());
+            p.play();
+            return null;
+        });
+        await("retry decode", p -> p.isPlaying() && p.getCurrentPosition() > position + 200);
+    }
+
     void run(Bundle result) throws Exception {
         check(FfmpegLibrary.supportsFormat(MimeTypes.VIDEO_H264)
                 && FfmpegLibrary.supportsFormat(MimeTypes.AUDIO_AAC)
@@ -371,6 +408,7 @@ final class Media3Regression implements AnalyticsListener {
                         && p.getVideoDecoderCounters().renderedOutputBufferCount > 0
                         && p.getAudioDecoderCounters() != null
                         && p.getAudioDecoderCounters().renderedOutputBufferCount > 0);
+                if (mode == DecoderMode.PREFER_SYSTEM) checkFallback(result);
             }
             File unsupported = SampleMedia.ensureInputWav(screen);
             main(() -> { screen.playUri(Uri.fromFile(unsupported)); return null; });

@@ -16,6 +16,7 @@
 // Adapted from AndroidX Media3 1.8.0 for the ffmpeg-android runtime.
 package com.haoxiqiang.ffmpeg.media3;
 
+import android.os.Trace;
 import androidx.annotation.Nullable;
 import androidx.media3.common.Format;
 import androidx.media3.common.util.Assertions;
@@ -85,7 +86,13 @@ import java.nio.ByteBuffer;
       DecoderInputBuffer inputBuffer, SimpleDecoderOutputBuffer outputBuffer, boolean reset) {
     ByteBuffer input = Assertions.checkNotNull(inputBuffer.data);
     ByteBuffer pcm = outputBuffer.init(inputBuffer.timeUs, PCM_BUFFER_BYTES);
-    int result = ffmpegDecode(nativeContext, input, input.position(), input.remaining(), pcm, reset);
+    int result;
+    Trace.beginSection("ffmpeg.decodeAAC");
+    try {
+      result = ffmpegDecode(nativeContext, input, input.position(), input.remaining(), pcm, reset);
+    } finally {
+      Trace.endSection();
+    }
     if (result < 0) {
       return new FfmpegDecoderException("AAC decode failed: " + result);
     }

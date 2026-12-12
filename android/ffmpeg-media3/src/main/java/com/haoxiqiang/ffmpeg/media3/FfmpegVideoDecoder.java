@@ -1,5 +1,6 @@
 package com.haoxiqiang.ffmpeg.media3;
 
+import android.os.Trace;
 import android.view.Surface;
 import androidx.media3.common.C;
 import androidx.media3.common.Format;
@@ -185,8 +186,14 @@ final class FfmpegVideoDecoder implements
                     continue;
                 }
                 // Drain to EAGAIN before every subsequent send, as required by libavcodec.
-                int status = nativeSend(context, data, eos ? 0 : data.position(),
-                        eos ? 0 : data.remaining(), input.timeUs);
+                int status;
+                Trace.beginSection("ffmpeg.send");
+                try {
+                    status = nativeSend(context, data, eos ? 0 : data.position(),
+                            eos ? 0 : data.remaining(), input.timeUs);
+                } finally {
+                    Trace.endSection();
+                }
                 recycleInput(input);
                 if (status < 0) throw new FfmpegDecoderException("AVC send failed: " + status);
                 drain(current, startUs);
@@ -207,7 +214,13 @@ final class FfmpegVideoDecoder implements
     private void drain(long current, long startUs)
             throws InterruptedException, FfmpegDecoderException {
         while (true) {
-            int result = nativeReceive(context, frameInfo);
+            int result;
+            Trace.beginSection("ffmpeg.receive");
+            try {
+                result = nativeReceive(context, frameInfo);
+            } finally {
+                Trace.endSection();
+            }
             if (result == NEED_INPUT) return;
             if (result < 0) throw new FfmpegDecoderException("AVC receive failed: " + result);
             boolean eos = result == END_OF_STREAM;
@@ -218,7 +231,14 @@ final class FfmpegVideoDecoder implements
                     skipped++;
                     continue;
                 }
-                while (!released && generation == current && freeOutputs.isEmpty()) wait();
+                if (freeOutputs.isEmpty()) {
+                    Trace.beginSection("ffmpeg.waitForBuffer");
+                    try {
+                        while (!released && generation == current && freeOutputs.isEmpty()) wait();
+                    } finally {
+                        Trace.endSection();
+                    }
+                }
                 if (released || generation != current) return;
                 output = freeOutputs.removeFirst();
             }
@@ -234,7 +254,13 @@ final class FfmpegVideoDecoder implements
                 if (output.data == null || output.data.capacity() < bytes) {
                     output.data = ByteBuffer.allocateDirect(bytes);
                 }
-                int status = yuv ? nativeCopyYuv(context, output.data) : nativeConvert(context, output.data);
+                int status;
+                Trace.beginSection(yuv ? "ffmpeg.copyI420" : "ffmpeg.convertRGBA");
+                try {
+                    status = yuv ? nativeCopyYuv(context, output.data) : nativeConvert(context, output.data);
+                } finally {
+                    Trace.endSection();
+                }
                 if (status < 0) throw new FfmpegDecoderException("AVC conversion failed: " + status);
                 output.init(frameInfo[0], C.VIDEO_OUTPUT_MODE_SURFACE_YUV, null);
                 output.format = format;

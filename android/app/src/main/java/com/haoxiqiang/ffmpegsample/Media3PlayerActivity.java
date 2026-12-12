@@ -17,14 +17,19 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.ui.PlayerView;
 
 import com.haoxiqiang.ffmpeg.media3.DecoderMode;
 import com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory;
+import com.haoxiqiang.ffmpeg.media3.FfmpegVideoRenderer;
 
 @UnstableApi
 public final class Media3PlayerActivity extends Activity {
@@ -37,6 +42,9 @@ public final class Media3PlayerActivity extends Activity {
     private Uri sample;
     private Uri uri;
     private DecoderMode mode;
+    private boolean fallbackUsed;
+    private boolean fallbackActive;
+    private boolean fallbackPending;
     private ExoPlayer player;
     private PlayerView playerView;
     private PlaybackDiagnostics diagnostics;
@@ -52,6 +60,8 @@ public final class Media3PlayerActivity extends Activity {
         sample = Uri.parse("android.resource://" + getPackageName() + "/" + R.raw.sample_h264_aac);
         uri = state == null ? sample : Uri.parse(state.getString("uri"));
         mode = state == null ? DecoderMode.FFMPEG_ONLY : DecoderMode.valueOf(state.getString("mode"));
+        fallbackUsed = state != null && state.getBoolean("fallbackUsed");
+        fallbackActive = state != null && state.getBoolean("fallbackActive");
         position = state == null ? 0 : state.getLong("position");
         autoplay = state == null || state.getBoolean("autoplay");
 
@@ -122,12 +132,15 @@ public final class Media3PlayerActivity extends Activity {
         boolean active = player != null;
         releasePlayer();
         mode = next;
+        fallbackActive = false;
         selectMode(next);
         if (active) initializePlayer();
     }
 
     void playUri(Uri video) {
         uri = video;
+        fallbackUsed = false;
+        fallbackActive = false;
         position = 0;
         autoplay = true;
         if (player != null) {
@@ -143,11 +156,61 @@ public final class Media3PlayerActivity extends Activity {
         }
     }
 
+    String videoDecoderName() {
+        return diagnostics.videoDecoderName();
+    }
+
+    DecoderMode effectiveMode() {
+        return fallbackActive ? DecoderMode.PREFER_FFMPEG : mode;
+    }
+
+    // Main thread only. Rebuild outside Media3's listener dispatch, after its error transition.
+    boolean onPlaybackFailure(ExoPlayer source, PlaybackException error) {
+        if (source == null || source != player || fallbackUsed || fallbackPending
+                || mode != DecoderMode.PREFER_SYSTEM || !getIntent().getBooleanExtra("autoFallback", false)
+                || !(error instanceof ExoPlaybackException)
+                || (error.errorCode != PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                    && error.errorCode != PlaybackException.ERROR_CODE_DECODING_FAILED)) {
+            return false;
+        }
+        ExoPlaybackException failure = (ExoPlaybackException) error;
+        if (failure.type != ExoPlaybackException.TYPE_RENDERER
+                || !"MediaCodecVideoRenderer".equals(failure.rendererName)
+                || failure.rendererFormat == null) {
+            return false;
+        }
+        // Share the renderer's clear AVC, profile, bit depth and native availability checks.
+        FfmpegVideoRenderer probe = new FfmpegVideoRenderer(0, null, null, 0);
+        if (RendererCapabilities.getFormatSupport(probe.supportsFormat(failure.rendererFormat))
+                != C.FORMAT_HANDLED) {
+            return false;
+        }
+        fallbackPending = true;
+        playerView.post(() -> {
+            // Changing URI or mode in Prefer system always replaces the player.
+            if (source != player || isFinishing() || isDestroyed()) return;
+            releasePlayer();
+            fallbackUsed = true;
+            fallbackActive = true;
+            initializePlayer();
+        });
+        return true;
+    }
+
     private void initializePlayer() {
         if (player != null) return;
         FfmpegRenderersFactory renderers = new FfmpegRenderersFactory(this);
-        renderers.setDecoderMode(mode).setUseOpenGl(getIntent().getBooleanExtra("useGl", false));
+        renderers.setDecoderMode(effectiveMode()).setUseOpenGl(getIntent().getBooleanExtra("useGl", false));
         player = new ExoPlayer.Builder(this).setRenderersFactory(renderers).build();
+        if (mode == DecoderMode.PREFER_SYSTEM && !fallbackUsed && getIntent().getBooleanExtra("autoFallback", false)) {
+            ExoPlayer source = player;
+            player.addListener(new Player.Listener() {
+                @Override
+                public void onPlayerError(PlaybackException error) {
+                    onPlaybackFailure(source, error);
+                }
+            });
+        }
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
         player.addAnalyticsListener(diagnostics);
@@ -158,7 +221,7 @@ public final class Media3PlayerActivity extends Activity {
     private void prepareMedia() {
         TextView source = findViewById(R.id.video_source);
         source.setText(sample.equals(uri) ? "Sync test  ·  H.264 + AAC  ·  20 s" : uri.getLastPathSegment());
-        diagnostics.begin(mode);
+        diagnostics.begin(effectiveMode());
         player.setMediaItem(MediaItem.fromUri(uri), position);
         player.setPlayWhenReady(autoplay);
         player.prepare();
@@ -177,6 +240,7 @@ public final class Media3PlayerActivity extends Activity {
         playerView.setPlayer(null);
         player.release();
         player = null;
+        fallbackPending = false;
         // A Surface that ANativeWindow_lock connected to the CPU cannot then be
         // configured for MediaCodec. Detach before assigning a different player.
         ViewGroup parent = (ViewGroup) playerView.getParent();
@@ -217,6 +281,8 @@ public final class Media3PlayerActivity extends Activity {
         rememberPlayback();
         state.putString("uri", uri.toString());
         state.putString("mode", mode.name());
+        state.putBoolean("fallbackUsed", fallbackUsed);
+        state.putBoolean("fallbackActive", fallbackActive);
         state.putLong("position", position);
         state.putBoolean("autoplay", autoplay);
         state.putBoolean("fullscreen", fullscreen);

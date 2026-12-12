@@ -2,6 +2,7 @@ package com.haoxiqiang.ffmpeg.media3;
 
 import android.media.MediaCodecInfo.CodecProfileLevel;
 import android.os.Handler;
+import android.os.Trace;
 import android.util.Pair;
 import android.view.Surface;
 import androidx.media3.common.C;
@@ -109,6 +110,7 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
     @Override
     protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer buffer, Surface surface)
             throws FfmpegDecoderException {
+        Trace.beginSection(yuv == null ? "ffmpeg.postRGBA" : "ffmpeg.presentGLES");
         try {
             if (yuv == null) {
                 FfmpegVideoDecoder.render(buffer, surface);
@@ -120,6 +122,7 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
                         (int) (buffer.decoderPrivate >> 1), (buffer.decoderPrivate & 1) != 0);
             }
         } finally {
+            Trace.endSection();
             buffer.release();
         }
     }

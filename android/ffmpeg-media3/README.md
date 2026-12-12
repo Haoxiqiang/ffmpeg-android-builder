@@ -106,3 +106,37 @@ clock must stay within 100 ms. This excludes speaker and display latency.
 In **Media3 FFmpeg Player**, the [20-second sync clip](../fixture.md) should
 show `ffmpeg9.1-h264` and `ffmpeg9.1-aac`. Compare the dial flashes with the
 beeps, or use **Open video** to pick a file without broad storage access.
+
+## Surface output and recovery
+
+The factory uses CPU conversion and Surface copies by default. Call
+`factory.setUseOpenGl(true)` before creating the player to upload I420 planes
+to GLES 2.0 instead. This path handles 8-bit 4:2:0 video with BT.601 or BT.709
+coefficients and full or limited range. It still uses software decoding. A
+GLES initialization or draw failure is reported to the player.
+
+The sample Activity accepts the boolean intent extra `autoFallback`. With
+**Prefer system** selected, a MediaCodec video initialization or decoding
+error on supported clear AVC triggers one retry with **Prefer FFmpeg**.
+The Activity replaces the Surface and restores the playback position and
+play/pause state. Opening another item resets the retry allowance.
+
+## Measure frame stages
+
+Capture the sample with Android System Tracing or Perfetto, enabling app
+tracing for `com.haoxiqiang.ffmpegsample`. Use the same clip, device and
+renderer settings for each repetition. Inspect the trace with this query.
+
+```sql
+SELECT name, count(*) AS calls, round(avg(dur)/1e6, 3) AS mean_ms,
+       round(max(dur)/1e6, 3) AS max_ms
+FROM slice
+WHERE name GLOB 'ffmpeg.*' AND dur >= 0
+GROUP BY name ORDER BY name
+```
+
+AVC decoding spans `send` and `receive`. A receive call may produce no frame.
+`waitForBuffer` measures decoder backpressure. Compare `convertRGBA` and
+`postRGBA` with `copyI420` and `presentGLES`. Presentation includes any wait
+for the Surface. `decodeAAC` runs on a separate worker. These intervals can
+overlap and cannot be added to obtain end-to-end frame latency.

@@ -71,6 +71,10 @@ final class PlaybackDiagnostics implements AnalyticsListener {
         return value;
     }
 
+    String videoDecoderName() {
+        return videoDecoder.getText().toString();
+    }
+
     void begin(DecoderMode selected) {
         mode = selected;
         started = SystemClock.elapsedRealtime();
