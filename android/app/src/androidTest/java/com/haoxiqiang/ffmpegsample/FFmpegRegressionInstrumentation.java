@@ -80,7 +80,9 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
             }
             return;
         }
-        boolean jni = "jni-continuity".equals(suite) || "jni-soak".equals(suite) || "jni-quick".equals(suite);
+        boolean control = "jni-sampling".equals(suite) || "jni-cancel".equals(suite)
+                || "jni-commands".equals(suite);
+        boolean jni = control || "jni-continuity".equals(suite) || "jni-soak".equals(suite) || "jni-quick".equals(suite);
         if (!benchmark && !"benchmark-long".equals(suite) && !jni) {
             result.putString("media3_renderer", useGl ? "gles" : "cpu");
         }
@@ -114,7 +116,9 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                     if (errors > 0) throw new AssertionError(errors + " playback failures");
                 } else if (jni) {
                     JniSoak workload = new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a"));
-                    if ("jni-continuity".equals(suite)) {
+                    if (control) {
+                        workload.run(result, false, suite);
+                    } else if ("jni-continuity".equals(suite)) {
                         for (int phase = 1; phase <= 2; phase++) {
                             Bundle counts = new Bundle();
                             markPhase(phase, "begin");

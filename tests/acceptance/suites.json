@@ -4,6 +4,7 @@
   "daily": ["@regression", "device.jni-quick"],
   "regression": ["device.regression", "device.playback-quick"],
   "soak": ["device.jni-soak", "device.playback-soak"],
+  "jni-controls": ["device.jni-cancel", "device.jni-commands", "device.jni-sampling"],
   "jni-continuity": ["device.jni-continuity"],
   "jni-calibration": ["device.jni-soak"],
   "picker": ["device.saf-picker"],

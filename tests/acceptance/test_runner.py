@@ -198,6 +198,28 @@ class RunnerTests(unittest.TestCase):
             execute.assert_not_called()
             self.assertEqual(report['results'][0]['status'], 'BLOCKED')
 
+    def test_jni_controls_share_one_deadline_and_require_identical_apks(self):
+        for suite in ('daily', 'release', 'jni-calibration'):
+            self.assertTrue(runner.JNI_CONTROLS.isdisjoint(runner.expand(suite, 'default')))
+        def snapshot(case, opts):
+            return dict(self.snapshot(case, opts), files=dict.fromkeys(runner.APKS, 'same'))
+        with patch.object(runner, 'inputs', snapshot), patch.object(
+                runner, 'execute', return_value=('PASS', '', {})) as execute:
+            for attempt in range(2):
+                start = runner.time.monotonic()
+                report = self.invoke('run', '--suite', 'jni-controls')
+                self.assertEqual({r['id'] for r in report['results']}, runner.JNI_CONTROLS)
+                self.assertFalse(any(r['reused'] for r in report['results']))
+                deadline, = {call.args[3] for call in execute.call_args_list[-3:]}
+                self.assertAlmostEqual(deadline - start, 540, delta=5)
+            self.assertEqual(execute.call_count, 6)
+        def changed(case, opts):
+            return dict(self.snapshot(case, opts), files=dict.fromkeys(runner.APKS, case))
+        with patch.object(runner, 'inputs', changed), patch.object(
+                runner, 'execute', return_value=('PASS', '', {})):
+            report = self.invoke('run', '--suite', 'jni-controls', exit_code=1)
+            self.assertIn('APK changed', report['results'][1]['reason'])
+
     def test_continuity_is_a_separate_fresh_diagnostic(self):
         self.assertNotIn('device.jni-continuity', runner.expand('release', 'default'))
         self.assertNotIn('device.jni-continuity', runner.expand('daily', 'default'))

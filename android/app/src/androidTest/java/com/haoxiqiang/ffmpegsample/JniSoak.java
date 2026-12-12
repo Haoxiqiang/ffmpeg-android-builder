@@ -35,6 +35,17 @@ final class JniSoak {
     }
 
     void run(Bundle result, boolean quick) throws Exception {
+        run(result, quick, "mixed");
+    }
+
+    void run(Bundle result, boolean quick, String mode) throws Exception {
+        boolean cancel = mode.equals("mixed") || mode.equals("jni-cancel");
+        boolean commands = mode.equals("mixed") || mode.equals("jni-commands");
+        if (!mode.equals("mixed")) result.putString("jni_control", mode);
+        result.putInt("jni_commands", 0);
+        result.putInt("jni_cancel_running", 0);
+        result.putInt("jni_cancel_queued", 0);
+        result.putInt("jni_cancel_released", 0);
         String[] aac = SampleMedia.opusArgs(runner.getTargetContext(), false);
         Bundle checks = new Bundle();
         ConversionRegression conversions = new ConversionRegression(runner.getTargetContext(), checks);
@@ -46,16 +57,20 @@ final class JniSoak {
             truncated.setLength(0);
             truncated.write(header);
         }
-        sample(0, 0);
+        sample(0, 0, 0);
         for (int batch = 1; batch <= (quick ? 2 : 20); batch++) {
+            long start = SystemClock.elapsedRealtime();
             long maxCancel = 0;
             for (int i = 0; i < 5; i++) {
                 int round = (batch - 1) * 5 + i + 1;
                 result.putInt("jni_round", round);
-                maxCancel = Math.max(maxCancel, cancelRunning(video, true));
-                result.putInt("jni_cancel_running", round);
-                result.putInt("jni_cancel_queued", round);
-                result.putInt("jni_cancel_released", round);
+                if (cancel) {
+                    maxCancel = Math.max(maxCancel, cancelRunning(video, true));
+                    result.putInt("jni_cancel_running", round);
+                    result.putInt("jni_cancel_queued", round);
+                    result.putInt("jni_cancel_released", round);
+                }
+                if (!commands) continue;
 
                 // Ten sequential invocations per round, excluding the cancellation pair.
                 // Recovery after cancellation, two AAC calls, one bad input, two remuxes,
@@ -74,7 +89,9 @@ final class JniSoak {
                 remux(checks, null);
                 result.putInt("jni_commands", round * 10);
             }
-            sample(batch * 50, maxCancel);
+            // Approximate the cancellation cadence for the two faster controls.
+            if (!cancel) SystemClock.sleep(Math.max(0L, 6000L - (SystemClock.elapsedRealtime() - start)));
+            sample(batch, result.getInt("jni_commands"), maxCancel);
             result.putInt("jni_samples", batch + 1);
         }
     }
@@ -174,8 +191,9 @@ final class JniSoak {
         return SystemClock.elapsedRealtime() - start;
     }
 
-    private void sample(int commands, long cancelMax) throws Exception {
+    private void sample(int batch, int commands, long cancelMax) throws Exception {
         JSONObject sample = new JSONObject()
+                .put("batch", batch)
                 .put("commands", commands)
                 .put("native_heap_bytes", Debug.getNativeHeapAllocatedSize())
                 .put("rss_kb", rssKb())

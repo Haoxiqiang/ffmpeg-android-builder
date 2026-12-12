@@ -18,7 +18,7 @@ import uuid
 import zipfile
 
 sys.dont_write_bytecode = True
-from cases import ABIS, APKS, CASES, FRESH, JNI_WORKLOAD, PROFILE_CASES, ROOT, SUITES, Blocked, expand, inputs, sha
+from cases import ABIS, APKS, CASES, FRESH, JNI_CONTROLS, JNI_WORKLOAD, PROFILE_CASES, ROOT, SUITES, Blocked, expand, inputs, sha
 from report import write_reports
 import trends
 from compare import compare
@@ -70,22 +70,60 @@ def previous(case, key):
     return None
 
 
-def jni_evidence(text, quick=False, continuity=False):
+def completed_samples(text, final=False):
+    # A live file can end inside a JSON object or before its status code.
+    series = []
+    pending = None
+    for line in text.splitlines():
+        if line.startswith('INSTRUMENTATION_STATUS: jni_sample='):
+            if pending is not None:
+                raise ValueError('Missing JNI status code')
+            pending = line.partition('=')[2]
+        elif pending is not None and line.startswith('INSTRUMENTATION_STATUS_CODE:'):
+            if line != 'INSTRUMENTATION_STATUS_CODE: 1':
+                raise ValueError('Invalid JNI status code')
+            series.append(json.loads(pending))
+            pending = None
+    if final and pending is not None:
+        raise ValueError('Missing JNI status code')
+    return series
+
+
+def validate_control(samples, control, count):
+    step = 50 if control == 'device.jni-commands' else 0
+    trends.validate_samples(samples, count, step)
+    for i, row in enumerate(samples):
+        if type(row.get('batch')) is not int or row['batch'] != i:
+            raise ValueError('Wrong JNI control batch')
+        if control != 'device.jni-cancel' and row['cancel_max_ms']:
+            raise ValueError('Unexpected cancellation in JNI control')
+
+
+def jni_evidence(text, quick=False, continuity=False, control=None):
     """Reconstruct a complete JNI run from instrumentation output alone."""
     if re.findall(r'^INSTRUMENTATION_RESULT: summary=(.*)$', text, re.M) != ['PASS']:
         raise ValueError('Missing or ambiguous JNI completion')
-    samples = [json.loads(line) for line in re.findall(
+    samples = completed_samples(text, final=True) if control else [json.loads(line) for line in re.findall(
         r'^INSTRUMENTATION_STATUS: jni_sample=(.+)$', text, re.M)]
     if continuity:
         return samples, continuity_metrics(text, samples)
-    if quick:
+    commands = 100 if quick else 1000
+    cancellations = commands // 10
+    if control:
+        if re.findall(r'^INSTRUMENTATION_RESULT: jni_control=(.*)$', text, re.M) != [control.split('.')[1]]:
+            raise ValueError('Wrong JNI control')
+        commands = 1000 if control == 'device.jni-commands' else 0
+        cancellations = 100 if control == 'device.jni-cancel' else 0
+        validate_control(samples, control, 21)
+        metrics = {f'{name}_window_{i}': median(row[name] for row in samples[start:start + 5])
+                   for name in trends.RESOURCES for i, start in enumerate((6, 11, 16), 1)}
+    elif quick:
         trends.validate_samples(samples, 3)
         metrics = {'cancel_max_ms': max(row['cancel_max_ms'] for row in samples)}
     else:
         metrics = trends.summarize(samples)
-    commands = 100 if quick else 1000
-    for key, expected in (('jni_commands', commands), ('jni_cancel_running', commands // 10),
-                          ('jni_cancel_queued', commands // 10), ('jni_cancel_released', commands // 10),
+    for key, expected in (('jni_commands', commands), ('jni_cancel_running', cancellations),
+                          ('jni_cancel_queued', cancellations), ('jni_cancel_released', cancellations),
                           ('jni_samples', len(samples))):
         values = re.findall(rf'^INSTRUMENTATION_RESULT: {key}=(.*)$', text, re.M)
         if values != [str(expected)]:
@@ -253,15 +291,15 @@ def _execute(case, command, log, deadline, env=None):
                     for series in samples.values()):
                 return 'FAIL', 'Incomplete benchmark samples', metrics
             save(log.parent.parent / ('metrics/' + case + '.json'), samples)
-        if case in ('device.jni-quick', 'device.jni-soak', 'device.jni-continuity'):
+        if case in JNI_CONTROLS or case in ('device.jni-quick', 'device.jni-soak', 'device.jni-continuity'):
             quick = case == 'device.jni-quick'
             continuity = case == 'device.jni-continuity'
             try:
-                samples, measured = jni_evidence(text, quick, continuity)
+                samples, measured = jni_evidence(text, quick, continuity, case if case in JNI_CONTROLS else None)
                 metrics.update(measured)
             except ValueError as error:
                 return 'FAIL', str(error), metrics
-            filename = case.split('.')[1] + '.json' if quick or continuity else 'jni.json'
+            filename = case.split('.')[1] + '.json' if case != 'device.jni-soak' else 'jni.json'
             save(log.parent.parent / 'metrics' / filename, samples)
         limits = load(Path('tests/acceptance/thresholds.json'))[case.replace('playback-trace', 'playback-quick')]
         for bound, checks in limits.items():
@@ -292,6 +330,10 @@ def perform(case, opts, data, folder, force, deadline=None):
             target = data['environment'].setdefault('device', snap['device'])
             if target != snap['device']:
                 raise Blocked('Device changed during verification')
+        if case in JNI_CONTROLS:
+            for apk in APKS:
+                if data.setdefault('apks', {}).setdefault(apk, snap['files'][apk]) != snap['files'][apk]:
+                    raise Blocked('APK changed between JNI controls')
         if opts['suite'] == 'release':
             candidate = data.setdefault('candidate', snap['candidate'])
             if candidate != snap['candidate']:
@@ -379,7 +421,7 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
-    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {
+    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | JNI_CONTROLS | {
         'device.ktx', 'device.playback-matrix', 'device.playback-trace', 'device.surface-cpu', 'device.saf',
         'device.saf-picker', 'device.jni-continuity'
     }

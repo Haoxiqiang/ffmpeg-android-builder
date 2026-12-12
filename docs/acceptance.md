@@ -50,6 +50,7 @@ JNI 短测核对第 0、50、100 条命令的原始采样，保存到 `metrics/j
 | ktx | 校验独立 Kotlin 消费 APK 的核心库和样本，在设备上验证协程和取消 |
 | regression | 已构建 APK 的功能回归和 30 秒播放循环，含两次播放器重建和四次 Seek |
 | jni-calibration | [单轮 JNI 校准](#jni-资源基线)，9 分钟预算，每次实跑，不启动播放器 |
+| jni-controls | [JNI 分组对照](#jni-分组对照)，仅取消、仅命令和空载采样共用 9 分钟预算 |
 | jni-continuity | [同进程 JNI 诊断](#同进程-jni-诊断)，连续两轮共 2,000 条命令，9 分钟预算 |
 | soak | JNI 混合命令与取消，播放器和 Surface 重建、500 次 Seek、连续播放两小时 |
 | benchmark | 短素材和循环至约 60 秒的转封装、Opus 转 AAC |
@@ -294,6 +295,28 @@ python3 tools/verify/progress.py "$run_id" --jni --series
 `*_tail_delta` 是两轮最后 250 条命令的中位数之差，正数表示第二轮更高。
 再对照第二轮各窗口，区分边界跳升和连续增长。`phase1_*`、`phase2_*` 的增长值按原校准
 算法各自计算。通过仅说明负载和采样完整，两轮共用进程，均不能作为独立校准记录。
+
+### JNI 分组对照
+
+混合负载下资源持续增长时，用同一设备和同一套 APK 分开运行以下三组。每组重新启动
+instrumentation，共 20 批，开始前和每批结束后各采样一次。先重新构建包含这些用例的测试 APK。
+
+| 用例 | 每批工作 | 主要观察项 |
+| --- | --- | --- |
+| `device.jni-cancel` | 5 次运行中取消和 5 次排队取消 | 取消后的工作线程退出、输出文件关闭、堆变化 |
+| `device.jni-commands` | 50 条命令，包括转封装、转码、坏输入和日志回调 | 同步执行及错误恢复后的资源变化 |
+| `device.jni-sampling` | 等待和采样，不执行 FFmpeg 命令 | 进程空闲、读取资源计数和上报本身的波动 |
+
+```bash
+python3 tools/verify/run.py run --suite jni-controls --serial "$ANDROID_SERIAL"
+python3 tools/verify/progress.py "$run_id" --jni
+```
+
+用 `--case` 加表中用例名可单跑一组。各组每次实跑，均不能生成基线。查看
+`controls` 下每组的 `latest.batch` 和 `window_medians`。跳过前 5 批预热，
+比较第 6–10、11–15、16–20 批的中位数。结束后同一查询会核对通过组的日志、采样和汇总。
+命令组和空载组每批至少 6 秒，取消组按实际完成时间采样。各进程初始内存和采样间隔有差异，
+重点看各组内的变化。单次增长只用于选择复测对象，无法据此确定泄漏来源。
 
 ## 扩展播放样本
 

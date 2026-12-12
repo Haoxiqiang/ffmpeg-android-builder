@@ -29,6 +29,53 @@ class InstrumentationTests(unittest.TestCase):
             command += ['regression', renderer]
         return run.execute('device.' + case, command, log)
 
+    def test_jni_controls_verify_each_workload_and_replay_together(self):
+        rows = []
+        for name in ('jni-commands', 'jni-cancel', 'jni-sampling'):
+            step = 50 if name == 'jni-commands' else 0
+            pairs = 100 if name == 'jni-cancel' else 0
+            fields = dict(jni_control=name, jni_commands=20 * step, jni_cancel_running=pairs,
+                          jni_cancel_queued=pairs, jni_cancel_released=pairs, jni_samples=21)
+            samples = [dict(batch=i, commands=i * step, cancel_max_ms=i if pairs else 0,
+                            **dict.fromkeys(run.trends.RESOURCES, 100 + i)) for i in range(21)]
+            text = ''.join('INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(sample)
+                           + '\nINSTRUMENTATION_STATUS_CODE: 1\n' for sample in samples)
+            verdict, reason, metrics = self.replay(name, fields, text)
+            self.assertEqual(verdict, 'PASS', reason)
+            self.assertEqual(metrics['native_heap_bytes_window_3'], 118)
+            case = 'device.' + name
+            log = self.directory / 'logs' / (case + '.log')
+            (log.parent / (name + '.log')).rename(log)
+            snap = dict(case=case, device='same', files=dict.fromkeys(run.APKS, 'digest'))
+            run.save(self.directory / 'manifests' / (case + '.json'), snap)
+            rows.append(dict(id=case, status=verdict, metrics=metrics, log_sha256=run.sha(log),
+                             fingerprint=run.fingerprint(snap)))
+            for invalid in (text.rsplit('INSTRUMENTATION_STATUS_CODE:', 1)[0],
+                            text.replace('STATUS_CODE: 1', 'STATUS_CODE: 2', 1),
+                            text.replace('"batch": 3', '"batch": 2'),
+                            text.replace('"commands": 0', '"commands": 1', 1),
+                            text.replace('"cancel_max_ms": 0', '"cancel_max_ms": 2', 1)):
+                with self.assertRaises(ValueError):
+                    run.jni_evidence(invalid + log.read_text()[len(text):], control=case)
+            for key in ('jni_control', 'jni_cancel_released', 'jni_commands'):
+                with self.assertRaises(ValueError):
+                    run.jni_evidence(log.read_text() + f'INSTRUMENTATION_RESULT: {key}=0\n', control=case)
+        run.save(self.directory / 'plan.json', dict(profile='default'))
+        run.save(self.directory / 'results.json', dict(results=rows))
+        (self.directory / 'logs/device.jni-quick.log').touch()
+        controls = progress.inspect(self.directory, jni=True)['controls']
+        self.assertEqual(set(controls), run.JNI_CONTROLS)
+        self.assertEqual(controls['device.jni-cancel']['target_commands'], 0)
+        self.assertEqual(controls['device.jni-sampling']['window_medians'][2]['through_batch'], 20)
+        manifest = self.directory / 'manifests/device.jni-sampling.json'
+        run.save(manifest, dict(snap, device='different'))
+        with self.assertRaisesRegex(ValueError, 'manifest mismatch'):
+            progress.inspect(self.directory, jni=True)
+        run.save(manifest, snap)
+        run.save(self.directory / 'metrics/jni-cancel.json', [])
+        with self.assertRaisesRegex(ValueError, 'differ'):
+            progress.inspect(self.directory, jni=True)
+
     def test_jni_continuity_requires_two_complete_phases_in_one_process(self):
         fields = {}
         status = []

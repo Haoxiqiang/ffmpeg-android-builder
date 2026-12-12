@@ -5,7 +5,7 @@ from statistics import median
 import sys
 
 sys.dont_write_bytecode = True
-from run import archive, fingerprint, jni_evidence, load, sha
+from run import APKS, JNI_CONTROLS, archive, completed_samples, fingerprint, jni_evidence, load, sha, validate_control
 import trends
 
 
@@ -23,6 +23,7 @@ def samples(stream):
 
 
 def jni_progress(folder, case, row):
+    control = case if case in JNI_CONTROLS else None
     quick = case == 'device.jni-quick'
     continuity = case == 'device.jni-continuity'
     target = 2000 if continuity else 100 if quick else 1000
@@ -30,25 +31,18 @@ def jni_progress(folder, case, row):
     if row and row.get('log_sha256') != sha(path):
         raise ValueError('JNI log checksum mismatch')
     text = path.read_text(errors='replace')
-    # A live file can end inside a JSON object or before its status code.
-    series = []
-    pending = None
-    for line in text.splitlines():
-        if line.startswith('INSTRUMENTATION_STATUS: jni_sample='):
-            if pending is not None:
-                raise ValueError('Missing JNI status code')
-            pending = line.partition('=')[2]
-        elif line == 'INSTRUMENTATION_STATUS_CODE: 1' and pending is not None:
-            series.append(json.loads(pending))
-            pending = None
+    series = completed_samples(text)
     if len(series) > target // 50 + (2 if continuity else 1):
         raise ValueError('Too many JNI samples')
     for offset in range(0, len(series), 21):
         group = series[offset:offset + 21]
-        trends.validate_samples(group, len(group))
+        if control:
+            validate_control(group, control, len(group))
+        else:
+            trends.validate_samples(group, len(group))
     if row and row['status'] == 'PASS':
-        verified, measured = jni_evidence(text, quick=quick, continuity=continuity)
-        filename = case.split('.')[1] + '.json' if quick or continuity else 'jni.json'
+        verified, measured = jni_evidence(text, quick=quick, continuity=continuity, control=control)
+        filename = case.split('.')[1] + '.json' if case != 'device.jni-soak' else 'jni.json'
         saved = load(folder / 'metrics' / filename)
         if (verified != series or fingerprint(series) != fingerprint(saved)
                 or any(row['metrics'].get(k) != v for k, v in measured.items())):
@@ -66,6 +60,10 @@ def jni_progress(folder, case, row):
                                 **{k: median(s[k] for s in group) for k in trends.RESOURCES}))
     result = dict(samples=series, latest=series[-1] if series else {},
                   target_commands=target, window_medians=windows)
+    if control:
+        result.update(target_batches=20, target_commands=1000 if case == 'device.jni-commands' else 0)
+        for index, window in enumerate(windows):
+            window['through_batch'] = 10 + index * 5
     if continuity and len(series) >= 22:
         result['boundary_delta'] = {k: series[21][k] - series[20][k] for k in trends.RESOURCES}
     return result
@@ -114,9 +112,24 @@ def inspect(folder, reanalyze=False, jni=False):
                 playback_trace.read_events(raw), report['renderer'], metrics['media3_rendered_frames'],
                 rotated=plan.get('trace_clip') == '720p30-rotate90', dropped=metrics['media3_dropped_frames'])
         break
+    if not reanalyze:
+        identity = None
+        for case in sorted(JNI_CONTROLS):
+            row = next((r for r in rows if r['id'] == case), None)
+            if not row and not (folder / 'logs' / (case + '.log')).is_file():
+                continue
+            if row and row['status'] == 'PASS':
+                snap = load(folder / 'manifests' / (case + '.json'))
+                if snap['case'] != case or fingerprint(snap) != row['fingerprint']:
+                    raise ValueError('JNI control manifest mismatch')
+                current = (snap['device'], [snap['files'][apk] for apk in APKS])
+                if identity is not None and identity != current:
+                    raise ValueError('JNI controls used different devices or APKs')
+                identity = current
+            report.setdefault('controls', {})[case] = jni_progress(folder, case, row)
     if reanalyze and 'reanalysis' not in report:
         raise ValueError('Missing playback trace log')
-    if jni and 'case' not in report:
+    if jni and 'case' not in report and 'controls' not in report:
         raise ValueError('Missing JNI log')
     return report
 
@@ -133,6 +146,8 @@ if __name__ == '__main__':
         report = inspect(archive(args.run_id), reanalyze=args.reanalyze, jni=args.jni)
         if not args.series:
             report.pop('samples', None)
+            for control in report.get('controls', {}).values():
+                control.pop('samples', None)
         print(json.dumps(report, indent=2, ensure_ascii=False))
     except (ValueError, OSError, KeyError, TypeError, ImportError) as error:
         sys.exit(f'Cannot read progress: {error}')

@@ -13,14 +13,14 @@ def _validate(record, keys, minimum=0):
             raise ValueError(f'Expected integer {key} >= {minimum}, got {value!r}')
 
 
-def validate_samples(samples, count):
+def validate_samples(samples, count, command_step=50):
     if not isinstance(samples, list) or len(samples) != count:
         raise ValueError(f'Expected {count} JNI samples')
     for index, sample in enumerate(samples):
         _validate(sample, ('commands', 'cancel_max_ms'))
         _validate(sample, RESOURCES, minimum=1)
-        if sample['commands'] != index * 50:
-            raise ValueError(f'Expected JNI sample at command {index * 50}')
+        if sample['commands'] != index * command_step:
+            raise ValueError(f'Expected JNI sample at command {index * command_step}')
         if index == 0 and sample['cancel_max_ms'] != 0:
             raise ValueError('Unexpected cancel timing before first command')
 

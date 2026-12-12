@@ -20,7 +20,8 @@ APKS = ('android/app/build/outputs/apk/debug/app-debug.apk',
 CASES = {item for suite in SUITES.values() for item in suite if not item.startswith('@')}
 PROFILE_CASES = {'device.profile-remux-only', 'device.profile-audio-transcode', 'device.profile-player'}
 CASES.update(PROFILE_CASES)
-FRESH = {'build.sdk', 'release.candidate', 'device.benchmark', 'device.benchmark-long', 'device.playback-trace', 'device.jni-soak', 'device.jni-continuity', 'device.playback-soak'}
+JNI_CONTROLS = set(SUITES['jni-controls'])
+FRESH = JNI_CONTROLS | {'build.sdk', 'release.candidate', 'device.benchmark', 'device.benchmark-long', 'device.playback-trace', 'device.jni-soak', 'device.jni-continuity', 'device.playback-soak'}
 
 
 class Blocked(Exception):
@@ -260,7 +261,7 @@ def inputs(case, opts):
             if profile != MIN or manifest['profileFlags'] != plan['base'] + plan['flags']:
                 raise Blocked(f'Expected isolated {variant} library')
             files.extend([path, 'tools/verify/profile_analysis.py', 'config/profiles.sh'])
-        if case in ('device.jni-quick', 'device.jni-soak', 'device.jni-continuity'):
+        if case in JNI_CONTROLS or case in ('device.jni-quick', 'device.jni-soak', 'device.jni-continuity'):
             files.extend(['tools/verify/trends.py', JNI_WORKLOAD])
         with zipfile.ZipFile(APKS[0]) as apk:
             if hashlib.sha256(apk.read(f'lib/{abi}/libffmpeg.so')).hexdigest() != data['native'][0]['sha256']:
