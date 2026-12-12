@@ -20,13 +20,15 @@ def samples(stream):
             current = {}
 
 
-def inspect(folder):
+def inspect(folder, reanalyze=False):
     plan = load(folder / 'plan.json')
     result = folder / 'results.json'
     rows = load(result)['results'] if result.is_file() else []
     report = dict(run_id=folder.name, profile=plan['profile'], renderer=plan.get('renderer', 'cpu'),
                   results={row['id']: row['status'] for row in rows})
     for case in ('device.playback-soak', 'device.playback-quick', 'device.playback-trace'):
+        if reanalyze and case != 'device.playback-trace':
+            continue
         log = folder / 'logs' / (case + '.log')
         if not log.is_file():
             continue
@@ -41,7 +43,18 @@ def inspect(folder):
                       latest=series[-1] if series else {}, samples=series)
         if row:
             report.update(reason=row.get('reason'), metrics=row.get('metrics'))
+        if reanalyze:
+            import playback_trace
+            if not row or not row.get('trace_sha256') or not row.get('log_sha256'):
+                raise ValueError('Reanalysis requires a recorded trace and log with checksums')
+            raw = folder / 'metrics/playback.perfetto-trace'
+            metrics = row['metrics']
+            report['reanalysis'] = playback_trace.summarize(
+                playback_trace.read_events(raw), report['renderer'], metrics['media3_rendered_frames'],
+                rotated=plan.get('trace_clip') == '720p30-rotate90', dropped=metrics['media3_dropped_frames'])
         break
+    if reanalyze and 'reanalysis' not in report:
+        raise ValueError('Missing playback trace log')
     return report
 
 
@@ -49,11 +62,12 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run_id')
     parser.add_argument('--series', action='store_true', help='include every progress update')
+    parser.add_argument('--reanalyze', action='store_true', help='recompute trace metrics without writing the archive')
     args = parser.parse_args()
     try:
-        report = inspect(archive(args.run_id))
+        report = inspect(archive(args.run_id), reanalyze=args.reanalyze)
         if not args.series:
             report.pop('samples', None)
         print(json.dumps(report, indent=2, ensure_ascii=False))
-    except (ValueError, OSError, KeyError, TypeError) as error:
+    except (ValueError, OSError, KeyError, TypeError, ImportError) as error:
         sys.exit(f'Cannot read progress: {error}')

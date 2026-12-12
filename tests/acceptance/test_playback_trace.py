@@ -8,6 +8,35 @@ import playback_trace as trace
 
 
 class PlaybackTraceTests(unittest.TestCase):
+    def test_work_thread_selected_inside_measurement_window(self):
+        events = [(1, 2, 'B|10|ffmpeg.postRGBA'), (2, 2, 'E'),
+                  (3, 1, 'B|10|ffmpeg.playbackWindow'), (4, 2, 'B|10|doSomeWork'),
+                  (5, 3, 'B|10|doSomeWork'), (6, 3, 'B|10|ffmpeg.postRGBA'),
+                  (7, 3, 'E'), (8, 3, 'E'), (9, 2, 'E'), (10, 1, 'E')]
+        def work(items):
+            return [s for s in trace.slices(items, {10}) if s[1] == 'doSomeWork']
+        self.assertEqual(work(events), [(10, 'doSomeWork', 5, 8)])
+        mixed = events + [(5, 2, 'B|10|ffmpeg.presentGLES'), (6, 2, 'E')]
+        self.assertEqual(work(mixed), [])
+
+    def test_work_gaps_with_and_without_intervening_calls(self):
+        spans = self.spans() + [(10, 'doSomeWork', 100, 21000100),
+                                (10, 'doSomeWork', 24000100, 27000100),
+                                (10, 'doSomeWork', 37000100, 40000100),
+                                (10, 'drop:0:1', 20000101, 20000102),
+                                (10, 'drop:0:1', 38000100, 38000101),
+                                (10, 'drop:0:1', 41000100, 41000101)]
+        result = trace.summarize(spans, 'cpu', 20, dropped=3)
+        self.assertEqual(result['workGap_count'], 2)
+        self.assertEqual(result['workGap_max_ms'], 10)
+        same, later, missing = result['drop_events']
+        self.assertEqual(same['work_gap_total_ms'], 0)
+        self.assertEqual(later['work_gap_max_ms'], 10)
+        self.assertEqual(later['work_gap_total_ms'], 13)
+        self.assertNotIn('work_gap_max_ms', missing)
+        with self.assertRaisesRegex(ValueError, 'Overlapping playback'):
+            trace.summarize(spans + [(10, 'doSomeWork', 200, 300)], 'cpu', 20)
+
     def test_drop_updates_use_last_completed_presentation(self):
         sections = [('drop:0:1', 1, 2), ('postRGBA', 3, 10), ('lockWindow', 4, 9),
                     ('drop:2:3', 11, 12), ('drop:0:1', 14, 15),

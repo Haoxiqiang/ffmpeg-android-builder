@@ -197,8 +197,22 @@ CPU 的 `postRGBA` 包含 `lockWindow`、`copyRGBA` 或 `rotateRGBA`、`unlockAn
 | `post_ms`、`lock_ms` | 上一次已完成的画面提交耗时，以及其中锁定窗口的耗时。GLES 没有单独的窗口锁定记录 |
 | `gap_ms` | 上次提交结束到本次计数更新的时间。连续丢帧可能对应同一次提交 |
 | `output_wait_ms` | 计数更新时，解码线程已等待空闲输出缓冲区的时长。这段等待可以与提交重叠 |
+| `work_gap_max_ms`、`work_gap_total_ms` | 上次提交结束至丢帧之间，Media3 相邻两轮播放处理间隔的最大值和合计值 |
 
 只使用窗口内完整的调用。没有匹配记录时显示 `—`。这些时间描述事件先后，不能单独判定丢帧原因。
+
+`doSomeWork` 统计 Media3 每轮处理音视频的耗时。`workGap` 从上一轮结束算到下一轮开始，
+包含正常的定时等待、其他消息处理和可能的调度延迟。两次事件在同一轮内时，间隔记为 0。
+如果窗口内有多个线程提交画面，或追踪缺少对应标记，报告省略无法归属的指标。
+
+可在安装了 Perfetto 的环境中离线重算旧记录，无需设备。命令会先校验日志和原始追踪的
+SHA-256，再将新指标输出到 `reanalysis`。原始报告、验收结论和缓存保持不变。
+
+```bash
+build/trace-tools/bin/python tools/verify/progress.py "$run_id" --reanalyze
+```
+
+如果旧版 APK 未写入丢帧标记，且计数器报告了丢帧，重算会报告计数不符。发布前仍需重新采集。
 
 ## CPU 播放时文件描述符持续增长
 

@@ -68,18 +68,23 @@ def write_reports(directory: Path, data: dict):
             name = key[:-7]
             lines.append(f"| {_cell(name)} | {values[name + '_count']} | {_timing(values[key])} | "
                          f"{_timing(values[name + '_p95_ms'])} |")
+        if values.get('workGap_max_ms') is not None:
+            lines.extend(['', f"Longest gap between playback work calls: {values['workGap_max_ms']:.4f} ms."])
         if 'drop_events' in row:
             events = row['drop_events']
             lines.extend(['', f"Drop counter updates: {len(events)}. "
                           "Times are relative to the playback window."])
             if events:
                 lines.extend(['', '| Time (ms) | Input drops | Decoder drops | Previous post (ms) | '
-                              'Lock within post (ms) | Gap after post (ms) | Output wait so far (ms) |',
-                              '|---:|---:|---:|---:|---:|---:|---:|'])
+                              'Lock within post (ms) | Gap after post (ms) | Output wait so far (ms) | '
+                              'Longest work gap (ms) | Total work gaps (ms) |',
+                              '|---:|---:|---:|---:|---:|---:|---:|---:|---:|'])
                 for event in events:
                     lines.append(f"| {_timing(event['at_ms'])} | {event['inputs']} | {event['decoder']} | "
                                  f"{_timing(event['post_ms'])} | {_timing(event['lock_ms'])} | "
-                                 f"{_timing(event['gap_ms'])} | {_timing(event.get('output_wait_ms'))} |")
+                                 f"{_timing(event['gap_ms'])} | {_timing(event.get('output_wait_ms'))} | "
+                                 f"{_timing(event.get('work_gap_max_ms'))} | "
+                                 f"{_timing(event.get('work_gap_total_ms'))} |")
     lines.extend(['', '## Environment', ''])
     for key, value in sorted(data['environment'].items()):
         lines.append(f'- {_cell(key)} = {_cell(json.dumps(value, sort_keys=True, ensure_ascii=False))}')

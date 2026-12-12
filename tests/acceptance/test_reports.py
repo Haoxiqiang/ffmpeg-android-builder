@@ -36,8 +36,8 @@ class ReportTests(unittest.TestCase):
         row = data['results'][0]
         row['id'] = 'device.playback-trace'
         row['drop_events'] = [dict(at_ms=200, inputs=1, decoder=2, post_ms=30, lock_ms=None,
-                                   gap_ms=3, output_wait_ms=2)]
-        row['metrics'] = dict(window_ms=30001, send_count=800, send_p50_ms=.01,
+                                   gap_ms=3, output_wait_ms=2, work_gap_max_ms=1, work_gap_total_ms=2)]
+        row['metrics'] = dict(window_ms=30001, workGap_max_ms=50, send_count=800, send_p50_ms=.01,
                               send_p95_ms=.03, waitForBuffer_count=0,
                               waitForBuffer_p50_ms=None, waitForBuffer_p95_ms=None)
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,7 +45,8 @@ class ReportTests(unittest.TestCase):
             md = (Path(tmp) / 'report.md').read_text()
             self.assertIn('| send | 800 | 0.0100 | 0.0300 |', md)
             self.assertIn('| waitForBuffer | 0 | — | — |', md)
-            self.assertIn('| 200.0000 | 1 | 2 | 30.0000 | — | 3.0000 | 2.0000 |', md)
+            self.assertIn('Longest gap between playback work calls: 50.0000 ms', md)
+            self.assertIn('| 200.0000 | 1 | 2 | 30.0000 | — | 3.0000 | 2.0000 | 1.0000 | 2.0000 |', md)
 
     def test_compare(self):
         old, new = record('PASS', 'PASS', 'FAIL'), record('PASS', 'BLOCKED')
