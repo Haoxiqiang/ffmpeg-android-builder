@@ -133,13 +133,30 @@ if(ANDROID_ABI STREQUAL "arm64-v8a" AND FFMPEG_ASM_MODE STREQUAL "on")
   target_link_options(ffmpeg PRIVATE "-Wl,-Bsymbolic")
 endif()
 
-target_link_options(ffmpeg PRIVATE
-  "-Wl,-z,max-page-size=16384"
-  "-Wl,--whole-archive"
-  ${FFMPEG_ARCHIVES}
-  ${FFMPEG_EXTERNAL_ARCHIVES}
-  "-Wl,--no-whole-archive"
-)
+target_link_options(ffmpeg PRIVATE "-Wl,-z,max-page-size=16384")
+
+# Only the isolated link analysis sets these. The published SDK retains all
+# archive members, including public functions unreferenced by our own bridge.
+if(DEFINED FFMPEG_LINK_MAP)
+  target_link_options(ffmpeg PRIVATE "-Wl,-Map,${FFMPEG_LINK_MAP}")
+endif()
+if(DEFINED FFMPEG_ANALYSIS_ROOTS)
+  if(NOT DEFINED FFMPEG_LINK_MAP)
+    message(FATAL_ERROR "Selective linking is only available during link analysis")
+  endif()
+  file(STRINGS "${FFMPEG_ANALYSIS_ROOTS}" roots)
+  foreach(symbol IN LISTS roots)
+    if(NOT symbol MATCHES "^[a-zA-Z_][a-zA-Z_0-9]*$")
+      message(FATAL_ERROR "Invalid root symbol: ${symbol}")
+    endif()
+    target_link_options(ffmpeg PRIVATE "-Wl,--undefined=${symbol}")
+  endforeach()
+  target_link_libraries(ffmpeg PRIVATE "-Wl,--start-group"
+    ${FFMPEG_ARCHIVES} ${FFMPEG_EXTERNAL_ARCHIVES} "-Wl,--end-group")
+else()
+  target_link_options(ffmpeg PRIVATE
+    "-Wl,--whole-archive" ${FFMPEG_ARCHIVES} ${FFMPEG_EXTERNAL_ARCHIVES} "-Wl,--no-whole-archive")
+endif()
 
 target_link_libraries(ffmpeg PRIVATE
   android

@@ -130,3 +130,53 @@ space for the isolated source and build trees. Look for `complete: true` in
 includes available battery and thermal readings before and after each run.
 Unsupported counters remain explicitly marked. Charging and background
 activity can affect device-wide battery readings.
+
+## Native size experiments
+
+Run the link analysis after building the core and Media3 bridge for the same ABI.
+The profile comparison needs a cached FFmpeg source tree and the Android toolchain.
+
+```bash
+python3 tools/verify/link_analysis.py --abi arm64-v8a
+python3 tools/verify/profile_analysis.py plan
+python3 tools/verify/profile_analysis.py run --abi arm64-v8a --api 26
+```
+
+Each link experiment relinks the same archives in a temporary directory.
+Compare stripped sizes, missing exports and the largest objects in
+`stats/link-analysis/<id>/summary.json`. The map estimates section contributions
+and excludes padding and ELF metadata. Selective linking roots the symbols
+used by the current bridge. Other native clients may require removed symbols.
+
+The profile experiment builds the minimum profile and three private subsets
+for remux, audio transcoding and playback. Check `complete` in
+`stats/profile-analysis/<id>/summary.json` before comparing sizes. The tool
+checks generated component lists and binary hashes. Device playback and
+native consumer compatibility require separate validation. Keep the private
+artifacts out of the Maven repository.
+
+### ARM64 reference run
+
+FFmpeg 9.1, NDK 28.2.13676358, API 26, arm64-v8a, assembly auto. These
+measurements cover the stripped core library only. Both experiments start
+from the same `cloak-remux-min` configuration.
+
+| Link strategy | Bytes | Dynamic exports |
+| --- | ---: | ---: |
+| Whole archive | 4,326,520 | 2,888 |
+| Compact JNI | 4,173,112 | 1,186 |
+| Selective | 4,242,352 | 2,750 |
+| Selective + compact | 4,098,768 | 1,088 |
+
+All four retained the 42 checked JNI, wrapper and bridge symbols, including
+`av_image_copy_to_buffer`. Selective linking with compact JNI removed another
+98 exports compared to compact JNI alone. Keep whole archive as the default.
+
+| Feature subset with whole archive | Bytes | Main restriction |
+| --- | ---: | --- |
+| Remux only | 3,200,960 | No encoders or decoders |
+| Audio transcode | 3,375,568 | No video decoding |
+| Player | 3,384,240 | MOV input, AVC and AAC decoders, no muxers |
+
+Only the native builds and component inventories were verified for the three
+subsets. The numbers do not establish end-to-end support for a workload.
