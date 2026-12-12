@@ -63,6 +63,7 @@ class InstrumentationTests(unittest.TestCase):
 
     def test_pixel_gate(self):
         fields = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=25, media3_renderer='gles',
+                      media3_retained_bytes=0, media3_returned_bytes=2764800,
                       saf_checks=13, saf='PASS', saf_stall='PASS', saf_media_store='UNAVAILABLE_API_29')
         def check(api, **extra):
             header = f'Testing Android API {api} (arm64-v8a)\n'
@@ -81,12 +82,18 @@ class InstrumentationTests(unittest.TestCase):
     def test_drift_and_eos(self):
         header = 'Testing Android API 37 (arm64-v8a)\n'
         metrics = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=100,
+                       media3_retained_bytes=0, media3_returned_bytes=7372928,
                        media3_renderer='cpu', cpu_pixels='PASS', cpu_pixel_max_error=0,
                        cpu_pixel_frames=16, cpu_pixel_checks=64,
                        saf='PASS', saf_stall='PASS', saf_media_store='PASS')
         self.assertEqual(self.replay('regression', metrics, header)[0], 'FAIL')
         metrics['saf_checks'] = 13
         self.assertEqual(self.replay('regression', metrics, header)[0], 'PASS')
+        for key in ('media3_retained_bytes', 'media3_returned_bytes'):
+            partial = {k: v for k, v in metrics.items() if k != key}
+            self.assertEqual(self.replay('regression', partial, header)[0], 'FAIL')
+        self.assertEqual(self.replay('regression', dict(metrics, media3_retained_bytes=1), header)[0], 'FAIL')
+        self.assertEqual(self.replay('regression', dict(metrics, media3_returned_bytes=0), header)[0], 'FAIL')
         metrics['media3_clock_p95_ms'] = 101
         self.assertEqual(self.replay('regression', metrics, header)[0], 'FAIL')
         self.assertEqual(self.replay('regression', dict(metrics, media3_clock_p95_ms=25, media3_final_pts_ms=19959), header)[0], 'FAIL')

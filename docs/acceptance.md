@@ -266,7 +266,12 @@ python3 tools/verify/run.py run --suite matrix --renderer gles --serial "$ANDROI
 python3 tools/verify/run.py run --case device.playback-soak --renderer gles --serial "$ANDROID_SERIAL"
 ```
 
-API 24 及以上的 `device.regression` 用 PixelCopy 从 Surface 读取画面。
+`device.regression` 用固定的 720p 视频填满三个输出槽，执行 flush，归还两帧后关闭解码器。
+此时已归还的两个槽必须解除像素引用，播放器持有的第三帧必须仍指向原缓冲区。
+`media3_returned_bytes` 记录前两个槽归还前的总容量。第三帧归还后，三个槽仍引用的
+像素容量 `media3_retained_bytes` 必须为 0。两个指标都不代表进程 RSS。
+
+API 24 及以上的 `device.regression` 还用 PixelCopy 从 Surface 读取画面。
 CPU 路径使用行对齐的 RGBA 色块，覆盖奇数宽高和行尾填充。GLES 路径使用 YUV 色块，
 覆盖 BT.601 和 BT.709 的全范围与有限范围。每条路径检查 0、90、180、270 度四个方向，
 共 16 帧、64 个色块，各通道误差上限为 4。旧版 Android 标记 `UNAVAILABLE_API_24`。

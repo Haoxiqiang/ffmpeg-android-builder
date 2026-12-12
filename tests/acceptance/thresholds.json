@@ -7,7 +7,10 @@
   "device.saf": {"min": {"saf_checks": 13}},
   "device.ktx": {},
   "device.playback-matrix": {"min": {"media3_clips": 1}},
-  "device.regression": {"max": {"media3_clock_p95_ms": 100}, "min": {"media3_final_pts_ms": 19960, "saf_checks": 13}},
+  "device.regression": {
+    "max": {"media3_clock_p95_ms": 100, "media3_retained_bytes": 0},
+    "min": {"media3_final_pts_ms": 19960, "media3_returned_bytes": 1, "saf_checks": 13}
+  },
   "device.playback-quick": {
     "max": {"media3_clock_p95_ms": 100},
     "min": {"media3_rendered_frames": 1, "media3_dropped_frames": 0, "media3_keyframe_skips": 0, "media3_player_cycles": 2, "media3_seek_count": 4, "media3_lifecycle_cycles": 2, "media3_surface_cycles": 2, "media3_playback_ms": 30000}

@@ -204,6 +204,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         }
 
         try {
+            com.haoxiqiang.ffmpeg.media3.VideoBufferRegression.run(getTargetContext(), result, useGl);
             com.haoxiqiang.ffmpeg.media3.YuvRegression.run(this, result, useGl);
             new Media3Regression(this, useGl).run(result);
         } catch (Exception | AssertionError error) {

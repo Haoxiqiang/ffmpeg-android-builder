@@ -118,6 +118,10 @@ final class FfmpegVideoDecoder implements
     }
 
     private synchronized void recycleOutput(VideoDecoderOutputBuffer output) {
+        if (released) {
+            output.data = null;
+            return;
+        }
         // DecoderVideoRenderer still reads timeUs just after release. Clear on checkout.
         freeOutputs.addLast(output);
         notifyAll();
@@ -157,6 +161,15 @@ final class FfmpegVideoDecoder implements
             } catch (InterruptedException e) {
                 interrupted = true;
             }
+        }
+        // A renderer holding one output retains this decoder through its release callback.
+        // Drop the rest of the pool only after the worker stops touching direct buffers.
+        synchronized (this) {
+            borrowed = null;
+            inputs.clear();
+            freeInputs.clear();
+            while (!outputs.isEmpty()) outputs.removeFirst().data = null;
+            while (!freeOutputs.isEmpty()) freeOutputs.removeFirst().data = null;
         }
         if (interrupted) Thread.currentThread().interrupt();
     }
