@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: android-sdk-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   checks:
     runs-on: ubuntu-24.04
@@ -26,10 +30,16 @@ jobs:
         include:
           - profile: default
             abis: x86,x86_64,armeabi-v7a,arm64-v8a
+            min_api: 21
+            min_arch: x86
           - profile: cloak-remux
             abis: x86_64,armeabi-v7a,arm64-v8a
+            min_api: 26
+            min_arch: x86_64
           - profile: cloak-remux-min
             abis: x86_64,armeabi-v7a,arm64-v8a
+            min_api: 26
+            min_arch: x86_64
     env:
       NDK_VERSION: 29.0.14206865
     steps:
@@ -60,9 +70,7 @@ jobs:
       - name: Verify independent Maven consumption
         working-directory: android
         run: |
-          api=26
-          if [[ "${{ matrix.profile }}" == default ]]; then api=21; fi
-          ./gradlew --no-daemon -p ../tests/media3-consumer -Papi=$api \
+          ./gradlew --no-daemon -p ../tests/media3-consumer -Papi=${{ matrix.min_api }} \
             -Pabis="${{ matrix.abis }}" verifyPlaybackApk
       - uses: actions/upload-artifact@v4
         with:
@@ -84,4 +92,13 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
+          script: ./tools/verify/device.sh
+      - name: Reuse debug APKs on minimum API ${{ matrix.min_api }} (${{ matrix.min_arch }})
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          avd-name: minimum-api-${{ matrix.min_api }}
+          api-level: ${{ matrix.min_api }}
+          arch: ${{ matrix.min_arch }}
           script: ./tools/verify/device.sh

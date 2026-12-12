@@ -4,5 +4,4 @@ source ${SCRIPTS_DIR}/common-functions.sh
 
 downloadTarArchive \
   "libvpx" \
-  "https://chromium.googlesource.com/webm/libvpx/+archive/${VPX_VERSION}.tar.gz" \
-  true
+  "https://storage.googleapis.com/downloads.webmproject.org/releases/webm/libvpx-${VPX_VERSION#v}.tar.gz"

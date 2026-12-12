@@ -20,6 +20,10 @@ DRY_RUN=false
 CLEAN=
 REBUILD=
 ASM_MODE=auto
+ABI_JOBS=1
+JOBS=
+export CACHE_KEEP=2
+EXPORT_STATIC=false
 
 for argument in "$@"; do
   value=${argument#*=}
@@ -33,10 +37,20 @@ for argument in "$@"; do
   --dry-run | --print-config    Print configuration without building
   --clean | --clean-all         Clean selected ABIs or all generated builds, then build
   --rebuild=ffmpeg|jni          Force a stage to rebuild
+  --jobs=N --abi-jobs=N         Total compile jobs and simultaneous ABIs (default 1 ABI)
+  --cache-keep=N                Inactive configurations per stage and ABI (default 2)
+  --export-static               Also publish static libraries for android or aar
   --asm=auto|on|off             Static FFmpeg assembly (auto keeps safe defaults)
 HELP
     exit 0 ;;
   --dry-run|--print-config) DRY_RUN=true ;;
+  --jobs=*|--abi-jobs=*)
+    [[ $value =~ ^[1-9][0-9]{0,3}$ ]] || fail "Invalid job count: $value"
+    if [[ $argument == --abi-jobs=* ]]; then ABI_JOBS=$value; else JOBS=$value; fi ;;
+  --cache-keep=*)
+    [[ $value =~ ^(0|[1-9][0-9]{0,2})$ ]] || fail "Invalid cache count: $value"
+    CACHE_KEEP=$value ;;
+  --export-static) EXPORT_STATIC=true ;;
   --clean|--clean-all) CLEAN=$argument ;;
   --rebuild=ffmpeg|--rebuild=jni) REBUILD=$value ;;
   --asm=on|--asm=off|--asm=auto) ASM_MODE=$value ;;
@@ -159,6 +173,7 @@ if [[ $BUILD_TARGET == shared || $BUILD_TARGET == static ]]; then
 fi
 [[ $BUILD_TARGET != aar || $API_LEVEL -le 36 ]] || fail "AAR API exceeds compileSdk 36"
 [[ $BUILD_TARGET != shared || $ASM_MODE == auto ]] || fail "--asm only applies to static FFmpeg"
+[[ $BUILD_TARGET != shared || $EXPORT_STATIC == false ]] || fail "--export-static requires a static build"
 export FFMPEG_ABIS_TO_BUILD="${ABIS_TO_BUILD[*]}"
 export FFMPEG_EXTERNAL_LIBRARIES="${EXTERNAL_LIBRARIES[*]}"
 export FFMPEG_SOURCE_TYPE=${SOURCE_TYPE:-TAR}

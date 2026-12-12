@@ -4,5 +4,4 @@ source ${SCRIPTS_DIR}/common-functions.sh
 
 downloadTarArchive \
   "libaom" \
-  "https://aomedia.googlesource.com/aom/+archive/${AOM_VERSION}.tar.gz" \
-  true
+  "https://storage.googleapis.com/aom-releases/libaom-${AOM_VERSION#v}.tar.gz"

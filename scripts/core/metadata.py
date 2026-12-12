@@ -16,6 +16,8 @@ inputs = dict(abi=abi, androidApi=int(env["ANDROID_PLATFORM"]),
               sourceType=env["FFMPEG_SOURCE_TYPE"], source=env["FFMPEG_SOURCE_VALUE"],
               revision=env["SOURCE_REVISION"], ndk=str(ndk),
               ndkVersion=(ndk / "source.properties").read_text().split("Pkg.Revision = ")[1].splitlines()[0],
+              sourceSha256=env.get("SOURCE_SHA256_ffmpeg") if env["FFMPEG_SOURCE_TYPE"] == "TAR" else None,
+              externalSha256={lib: env.get("SOURCE_SHA256_" + lib) for lib in libraries},
               externalLibraries=libraries,
               externalSources={lib: Path(env["SOURCES_DIR_" + lib]).name for lib in libraries},
               gpl=env["FFMPEG_GPL_ENABLED"] == "true",
@@ -38,21 +40,40 @@ def fingerprint(data, paths):
 
 if sys.argv[1] in ("key", "external"):
     scripts = base / "scripts"
-    paths = list(scripts.glob("*.sh")) + list((base / "config").glob("*.sh"))
+    # Key the resolved options above, not unrelated versions and profile definitions.
+    paths = [scripts / "export-build-variables.sh", scripts / "export-host-variables.sh",
+             scripts / "core/native.sh"]
     if sys.argv[1] == "external":
         inputs = {k: inputs[k] for k in ("abi", "androidApi", "ndk", "ndkVersion",
-                                         "externalLibraries", "externalSources")}
+                                         "externalLibraries", "externalSources", "externalSha256")}
     else:
-        paths.extend((scripts / "ffmpeg").glob("*.sh"))
+        builder = "build.sh" if target == "shared" else "build-static.sh"
+        paths.extend([scripts / "ffmpeg" / builder, scripts / "ffmpeg/prepare-config.sh"])
+        inputs["externalChecksums"] = digest(Path(env["INSTALL_DIR"]) / ".checksums")
     for component in libraries:
         paths.extend((scripts / component).glob("*.sh"))
         paths.extend((scripts / component).glob("*.cmake"))
-    paths.extend([base / "build.sh", scripts / "core/native.sh", Path(__file__)])
     print(fingerprint(inputs, paths))
 elif sys.argv[1] == "jni":
     paths = [base / "scripts/core/android.sh"]
     paths.extend((base / "cmake/ffmpeg-shared").rglob("*"))
-    print(fingerprint(env["NATIVE_KEY"], paths))
+    checksums = Path(env["FFMPEG_ROOT"]) / ".checksums"
+    print(fingerprint([env["NATIVE_KEY"], digest(checksums)], paths))
+elif sys.argv[1] == "published":
+    root = Path(env["FFMPEG_ROOT"])
+    dest = Path(sys.argv[2])
+    expected = {}
+    for line in (root / ".checksums").read_text().splitlines():
+        checksum, name = line.split(maxsplit=1)
+        path = Path(name.lstrip("*"))
+        if root in path.parents:
+            group, *parts = path.relative_to(root).parts
+            expected[dest / group / abi / Path(*parts)] = checksum
+    actual = {p for group in ("lib", "include") for p in (dest / group / abi).rglob("*")
+              if p.is_file() or p.is_symlink()}
+    if not expected or actual != expected.keys() or any(
+            p.is_symlink() or digest(p) != checksum for p, checksum in expected.items()):
+        sys.exit(1)
 else:
     root = Path(env["FFMPEG_ROOT"])
     version_header = root / "include/libavutil/ffversion.h"
@@ -64,6 +85,14 @@ else:
     inputs.update(target=target, cacheKey=env["NATIVE_KEY"], installRoot=str(root),
                   elapsedSeconds=int(sys.argv[2]), cacheHit=env["CACHE_HIT"] == "true",
                   artifacts={p.name: p.stat().st_size for p in artifacts})
+    stages = ["external", "ffmpeg", "publish"]
+    hits = {"external": env["EXTERNAL_HIT"] == "true", "ffmpeg": inputs["cacheHit"]}
+    if target in ("android", "aar"):
+        stages.extend(["jni", "verify"])
+        hits["jni"] = env["JNI_HIT"] == "true"
+    times = [float(env["TIME_" + name]) for name in ["start"] + stages]
+    inputs.update(cache=hits, timings={name: round(end - start, 3)
+                                     for name, start, end in zip(stages, times, times[1:])})
     config = root.parent / "build" / abi / "ffbuild/config.mak"
     inputs["configure"] = next(line.partition("=")[2] for line in config.read_text().splitlines()
                                if line.startswith("FFMPEG_CONFIGURATION="))

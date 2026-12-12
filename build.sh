@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -eo pipefail
-export BASE_DIR="$(cd "$(dirname "$0")" && pwd)"
+export BASE_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 export SCRIPTS_DIR=$BASE_DIR/scripts
 export BUILD_DIR=$BASE_DIR/build SOURCES_DIR=$BASE_DIR/sources
 export STATS_DIR=$BASE_DIR/stats OUTPUT_DIR=$BASE_DIR/output
@@ -17,12 +17,18 @@ case $BUILD_TARGET in
   android) destination=output/android ;;
   aar) destination=android/ffmpeg/build/outputs/aar ;;
 esac
+echo "jobs=${JOBS:-auto} abiJobs=$ABI_JOBS cacheKeep=$CACHE_KEEP exportStatic=$EXPORT_STATIC"
 echo "output=$BASE_DIR/$destination manifests=$BUILD_DIR/manifest"
 if $DRY_RUN; then exit 0; fi
 
 "$SCRIPTS_DIR/check-host-machine.sh"
 source "$SCRIPTS_DIR/export-host-variables.sh"
 source "$SCRIPTS_DIR/core/native.sh"
+JOBS=${JOBS:-$HOST_NPROC}
+if (( ABI_JOBS > JOBS )); then ABI_JOBS=$JOBS; fi
+if (( ABI_JOBS > ${#ABIS_TO_BUILD[@]} )); then ABI_JOBS=${#ABIS_TO_BUILD[@]}; fi
+export HOST_NPROC=$((JOBS / ABI_JOBS))
+echo "Building up to $ABI_JOBS ABI(s) with $HOST_NPROC compile jobs each"
 [[ -d $ANDROID_SDK_HOME && -x $MAKE_EXECUTABLE && -f $ANDROID_NDK_HOME/source.properties ]] || fail "Invalid SDK or NDK"
 for tool in python3 shasum pkg-config; do command -v "$tool" >/dev/null || fail "Missing $tool"; done
 if [[ $BUILD_TARGET == android || $BUILD_TARGET == aar ]]; then
@@ -48,38 +54,70 @@ cd "$BASE_DIR"
 if [[ $BUILD_TARGET == shared ]]; then
   family=$BUILD_DIR_FFMPEG
   extension=so
-  : > "$STATS_DIR/text-relocations.txt"
+  report_file=$STATS_DIR/text-relocations.txt
 else
   family=$BUILD_DIR_FFMPEG_STATIC
   extension=a
-  : > "$STATS_DIR/text-relocations-static.txt"
+  report_file=$STATS_DIR/text-relocations-static.txt
 fi
 
+# All workers use the same read-only FFmpeg tree and separate build trees.
+if [[ -f $SOURCES_DIR_ffmpeg/config.h ]]; then
+  (cd "$SOURCES_DIR_ffmpeg" && "$MAKE_EXECUTABLE" distclean)
+fi
+
+build_abi() (
+  local abi=$1 manifest=$BUILD_DIR/manifest/$1.json
+  SECONDS=0
+  source "$SCRIPTS_DIR/export-build-variables.sh" "$abi"
+  export FFMPEG_ROOT=$family/$abi
+  export CMAKE_BUILD_DIR=$BUILD_DIR/cmake/ffmpeg-shared/$abi
+  if [[ $CLEAN == --clean ]]; then
+    activate_cache external clean "$INSTALL_DIR"
+    activate_cache "${family##*/}" clean "$FFMPEG_ROOT" "$family/build/$abi"
+    if [[ $BUILD_TARGET != shared ]]; then activate_cache jni clean "$CMAKE_BUILD_DIR"; fi
+  fi
+  build_native
+  mark_time ffmpeg
+  publish_native
+  mark_time publish
+  if [[ $BUILD_TARGET == android || $BUILD_TARGET == aar ]]; then
+    source "$SCRIPTS_DIR/core/android.sh"
+    mark_time verify
+  fi
+  python3 "$SCRIPTS_DIR/core/metadata.py" report "$SECONDS" > "$manifest.tmp"
+  mv "$manifest.tmp" "$manifest"
+  if [[ $BUILD_TARGET == android || $BUILD_TARGET == aar ]]; then
+    mkdir -p "$OUTPUT_DIR/android/$abi"
+    cp "$CMAKE_OUTPUT_DIR/libffmpeg.so" "$OUTPUT_DIR/android/$abi/"
+    cp "$manifest" "$OUTPUT_DIR/android/$abi/manifest.json"
+  fi
+)
+
+# Bash 3.2 has no wait -n. Drain every started worker before returning failure.
+wait_batch() {
+  local pid failed=0
+  for pid in "${workers[@]}"; do
+    wait "$pid" || failed=1
+  done
+  workers=()
+  return "$failed"
+}
+
+workers=()
 for abi in "${ABIS_TO_BUILD[@]}"; do
-  (
-    SECONDS=0
-    source "$SCRIPTS_DIR/export-build-variables.sh" "$abi"
-    export FFMPEG_ROOT=$family/$abi
-    export CMAKE_BUILD_DIR=$BUILD_DIR/cmake/ffmpeg-shared/$abi
-    if [[ $CLEAN == --clean ]]; then
-      rm -rf "$FFMPEG_ROOT" "$family/build/$abi" "$INSTALL_DIR"
-      if [[ $BUILD_TARGET != shared ]]; then rm -rf "$CMAKE_BUILD_DIR"; fi
-    fi
-    build_native
-    publish_native
-    if [[ $BUILD_TARGET == android || $BUILD_TARGET == aar ]]; then
-      source "$SCRIPTS_DIR/core/android.sh"
-    fi
-    manifest=$BUILD_DIR/manifest/$abi.json
-    python3 "$SCRIPTS_DIR/core/metadata.py" report "$SECONDS" > "$manifest.tmp"
-    mv "$manifest.tmp" "$manifest"
-    if [[ $BUILD_TARGET == android || $BUILD_TARGET == aar ]]; then
-      mkdir -p "$OUTPUT_DIR/android/$abi"
-      cp "$CMAKE_OUTPUT_DIR/libffmpeg.so" "$OUTPUT_DIR/android/$abi/"
-      cp "$manifest" "$OUTPUT_DIR/android/$abi/manifest.json"
-    fi
-  )
+  if (( ABI_JOBS == 1 )); then
+    build_abi "$abi"
+  else
+    build_abi "$abi" &
+    workers+=("$!")
+    if (( ${#workers[@]} == ABI_JOBS )); then wait_batch; fi
+  fi
 done
+wait_batch
+for abi in "${ABIS_TO_BUILD[@]}"; do
+  cat "$STATS_DIR/$abi.relocations"
+done > "$report_file"
 
 if [[ $BUILD_TARGET == aar ]]; then
   abis=$(IFS=,; echo "${ABIS_TO_BUILD[*]}")

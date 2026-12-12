@@ -326,44 +326,42 @@ tasks.register("verifyReleaseAar") {
 
 tasks.register("packageAbiSplitAars") {
     dependsOn "verifyReleaseAar"
+    inputs.file(releaseAar)
+    inputs.property("selectedAbis", selectedAbis)
+    outputs.dir(splitDirectory)
     doLast {
         File sourceAar = releaseAar.get().asFile
         File splitOutputDir = splitDirectory.get().asFile
         delete splitOutputDir
         splitOutputDir.mkdirs()
 
-        byte[] buffer = new byte[64 * 1024]
-        selectedAbis.each { abi ->
-            File splitAar = new File(splitOutputDir, "ffmpeg-release-${abi}.aar")
-
-            new java.util.zip.ZipInputStream(new FileInputStream(sourceAar)).withCloseable { input ->
+        def timestamp = java.time.LocalDateTime.of(1980, 2, 1, 0, 0)
+        new java.util.zip.ZipFile(sourceAar).withCloseable { zip ->
+            selectedAbis.each { abi ->
+                File splitAar = new File(splitOutputDir, "ffmpeg-release-${abi}.aar")
                 new java.util.zip.ZipOutputStream(new FileOutputStream(splitAar)).withCloseable { output ->
-                    java.util.zip.ZipEntry entry
-                    while ((entry = input.nextEntry) != null) {
+                    def entries = zip.entries()
+                    while (entries.hasMoreElements()) {
+                        def entry = entries.nextElement()
                         String name = entry.name
                         boolean includeEntry = !name.startsWith("jni/")
                                 || name == "jni/"
                                 || name.startsWith("jni/${abi}/")
-                        if (!includeEntry) {
-                            input.closeEntry()
-                            continue
-                        }
+                        if (!includeEntry) continue
 
                         java.util.zip.ZipEntry nextEntry = new java.util.zip.ZipEntry(name)
+                        nextEntry.setTimeLocal(timestamp)
                         output.putNextEntry(nextEntry)
                         if (!entry.directory) {
-                            int bytesRead
-                            while ((bytesRead = input.read(buffer)) > 0) {
-                                output.write(buffer, 0, bytesRead)
+                            zip.getInputStream(entry).withCloseable { input ->
+                                input.transferTo(output)
                             }
                         }
                         output.closeEntry()
-                        input.closeEntry()
                     }
                 }
+                println "Packaged ${splitAar.name}"
             }
-
-            println "Packaged ${splitAar.name}"
         }
     }
 }

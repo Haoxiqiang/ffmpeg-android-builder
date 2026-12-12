@@ -5,13 +5,14 @@ root=$PWD
 expect_failure() {
   if "$@" >/dev/null 2>&1; then echo "Unexpected success: $*" >&2; exit 1; fi
 }
-for bad in --profile=no --bogus -abis=bogus -abis=arm, -abis= -android=0 -android=21foo --source-tar=../bad --target=bad; do
+for bad in --jobs=0 --abi-jobs=-2 --jobs=08 --cache-keep=foo --profile=no --bogus -abis=bogus -abis=arm, -abis= -android=0 -android=21foo --source-tar=../bad --target=bad; do
   expect_failure ./build.sh --dry-run "$bad"
 done
 expect_failure ./build.sh --dry-run --profile=cloak --profile=cloak-min
 expect_failure ./build.sh --dry-run --source-git-tag=n9.1 --source-tar=9.1
 expect_failure ./build.sh --dry-run --source-git-branch=bad.lock
 expect_failure ./build.sh --dry-run --target=aar -android=37
+expect_failure ./build.sh --dry-run --target=shared --export-static
 ./build.sh --dry-run | grep 'profile=default api=21 abis=x86 x86_64 armeabi-v7a arm64-v8a'
 ./ffmpeg-android-maker.sh --dry-run | grep 'target=shared'
 ./ffmpeg-android-maker-static.sh --print-config --profile=cloak | grep 'target=static profile=cloak-remux api=26 abis=armeabi-v7a arm64-v8a'
@@ -39,21 +40,7 @@ mkdir output
 touch output/preserved
 expect_failure ./build.sh --clean-all --profile=bad
 [[ -f output/preserved ]]
-source "$root/scripts/common-functions.sh"
-curl() { return 22; }
-expect_failure downloadTarArchive demo https://example.invalid/demo.tar.gz true
-[[ ! -e demo ]]
-curl() { printf broken > "$5"; }
-expect_failure downloadTarArchive demo https://example.invalid/demo.tar.gz true
-[[ ! -e demo ]]
-mkdir demo payload
-touch payload/CMakeLists.txt
-tar czf source.tar.gz -C payload .
-curl() { cp source.tar.gz "$5"; }
-downloadTarArchive demo https://example.invalid/demo.tar.gz true
-[[ -f $SOURCES_DIR_demo/CMakeLists.txt ]]
-curl() { return 22; }
-downloadTarArchive demo https://example.invalid/demo.tar.gz true
+bash "$root/tests/shell/download.sh"
 echo "Build interface and archive tests passed"
 
 # Exercise the real orchestration against a tiny install fixture. No NDK needed.
@@ -65,9 +52,11 @@ echo 'Pkg.Revision = 28.2' > "$ANDROID_NDK_HOME/source.properties"
 for tool in "$MAKE_EXECUTABLE" "$bin/aarch64-linux-android26-clang" "$bin/i686-linux-android26-clang"; do
   ln -s /usr/bin/true "$tool"
 done
+printf '%064d  ffmpeg-8.0.tar.bz2\n' 0 >> config/archive-sha256.txt
 for version in 8.0 9.1; do
   tree=sources/ffmpeg/ffmpeg-$version
   mkdir -p "$tree/fftools"
+  awk -v name="ffmpeg-$version.tar.bz2" '$2 == name {print $1}' config/archive-sha256.txt > "$tree/.archive-sha256"
   echo main > "$tree/fftools/ffmpeg.c"
   ln -s /usr/bin/true "$tree/configure"
 done
@@ -82,7 +71,7 @@ echo FFMPEG_CONFIGURATION=fixture > "$tree/ffbuild/config.mak"
 echo header > "$FFMPEG_ROOT/include/libavutil/avutil.h"
 echo "$SOURCES_DIR_ffmpeg" > "$FFMPEG_ROOT/lib/libavutil.a"
 echo "$ANDROID_ABI" >> "$BASE_DIR/builds"
-python3 "$SCRIPTS_DIR/core/metadata.py" jni > "$BASE_DIR/$ANDROID_ABI.jni"
+echo "$NATIVE_KEY" > "$BASE_DIR/$ANDROID_ABI.key"
 FIXTURE
 fixture() { LDFLAGS=-L/host CPPFLAGS=-I/host PKG_CONFIG_PATH=/host ./build.sh --target=static --profile=cloak-min "$@" > report; }
 fixture -abis=arm64
@@ -96,20 +85,82 @@ grep -q '9.1' output/static/include/arm64-v8a/libavutil/ffversion.h
 echo broken > build/ffmpeg-static/arm64-v8a/lib/libavutil.a
 fixture -abis=arm64 2> checksum-warning
 grep -q 'ffmpeg-9.1$' output/static/lib/arm64-v8a/libavutil.a
-current_jni=$(cat arm64-v8a.jni)
+current_key=$(cat arm64-v8a.key)
 fixture -abis=arm64 --source-tar=8.0
-[[ $(cat arm64-v8a.jni) != "$current_jni" ]]
+[[ $(cat arm64-v8a.key) != "$current_key" ]]
 grep -q 'ffmpeg-8.0$' output/static/lib/arm64-v8a/libavutil.a
 grep -q 'ffmpeg-9.1$' output/static/lib/x86/libavutil.a
 [[ $(wc -l < builds) -eq 5 ]]
+fixture -abis=arm64
+grep -q 'Reusing FFmpeg arm64-v8a' report
+[[ $(wc -l < builds) -eq 5 ]]
+grep -q 'ffmpeg-9.1$' output/static/lib/arm64-v8a/libavutil.a
+echo '# unrelated' >> config/profiles.sh
+fixture -abis=arm64
+grep -q 'Reusing published libraries arm64-v8a' report
+echo stale > output/static/lib/arm64-v8a/libavutil.a
+fixture -abis=arm64
+grep -q 'ffmpeg-9.1$' output/static/lib/arm64-v8a/libavutil.a
+python3 - <<'CHECK'
+import json
+with open("build/manifest/arm64-v8a.json") as f:
+    report = json.load(f)
+assert report["cache"] == {"external": True, "ffmpeg": True}
+assert set(report["timings"]) == {"external", "ffmpeg", "publish"}
+assert min(report["timings"].values()) >= 0
+assert len(report["sourceSha256"]) == 64
+CHECK
 echo "Cache, source selection and ABI isolation tests passed"
 
+
+# Exercise the actual Android stage with a tiny linker and verifier.
+mkdir -p tools/verify cmake/ffmpeg-shared
+ln -s /usr/bin/true "$bin/llvm-strip"
+cat > "$bin/cmake" <<'FIXTURE'
+#!/usr/bin/env bash
+set -e
+if [[ $1 == --build ]]; then
+  mkdir -p "$2/dist"
+  echo "$JNI_KEY" > "$2/dist/libffmpeg.so"
+  echo "$JNI_KEY" >> "$BASE_DIR/links"
+fi
+FIXTURE
+cat > tools/verify/elf.sh <<'FIXTURE'
+#!/usr/bin/env bash
+echo "$2" >> "$BASE_DIR/verifications"
+[[ $(cat "$1") == "$JNI_KEY" && ! -e "$BASE_DIR/reject" ]]
+FIXTURE
+chmod +x "$bin/cmake" tools/verify/elf.sh
+android_fixture() {
+  PATH="$bin:$PATH" ./build.sh --profile=cloak-min -abis=arm64 "$@" > report
+}
+archive=output/static/lib/arm64-v8a/libavutil.a
+echo untouched > "$archive"
+android_fixture
+[[ $(cat "$archive") == untouched ]]
+android_fixture --source-tar=8.0
+android_fixture --export-static
+grep -q 'ffmpeg-9.1$' "$archive"
+grep -q 'Reusing JNI arm64-v8a' report
+[[ $(wc -l < links) -eq 2 && $(wc -l < verifications) -eq 3 ]]
+cmp build/manifest/arm64-v8a.json output/android/arm64-v8a/manifest.json
+touch reject
+expect_failure android_fixture
+rm reject
+echo corrupt > build/cmake/ffmpeg-shared/arm64-v8a/dist/libffmpeg.so
+android_fixture 2> jni-warning
+echo changed > cmake/ffmpeg-shared/example.c
+android_fixture
+[[ $(wc -l < links) -eq 4 && $(wc -l < builds) -eq 5 ]]
+echo "JNI cache, ELF gate and optional static export tests passed"
 
 # Changing profile flags invalidates FFmpeg but preserves dependencies and
 # replays their linker and configure additions, even across shell processes.
 mkdir -p sources/libopus/opus-1.6.1
 touch sources/libopus/opus-1.6.1/configure
+awk '$2 == "opus-1.6.1.tar.gz" {print $1}' config/archive-sha256.txt > sources/libopus/opus-1.6.1/.archive-sha256
 cat > scripts/libopus/build.sh <<'FIXTURE'
+[[ $PWD == "$BUILD_DIR/work/$ANDROID_ABI/libopus" ]]
 echo archive > "$INSTALL_DIR/lib/libopus.a"
 FFMPEG_EXTRA_LD_FLAGS+=" -lm"
 EXTRA_BUILD_CONFIGURATION_FLAGS+=" --fixture"
@@ -124,3 +175,30 @@ fixture -abis=arm64 -opus
 [[ $(wc -l < external-builds) -eq 1 ]]
 [[ $(wc -l < builds) -eq 7 ]]
 echo "External cache and flag restoration tests passed"
+
+fixture -abis=arm64 -opus --cache-keep=1
+[[ $(wc -l < builds) -eq 7 ]]
+[[ $(ls build/cache/ffmpeg-static/arm64-v8a | wc -l) -eq 1 ]]
+fixture -abis=arm64 -opus --cache-keep=0
+[[ ! -e build/cache/ffmpeg-static/arm64-v8a ]]
+cat >> scripts/ffmpeg/build-static.sh <<'FIXTURE'
+[[ $HOST_NPROC == 2 ]]
+touch "$BASE_DIR/$ANDROID_ABI.started"
+for attempt in {1..100}; do
+  if [[ -f $BASE_DIR/arm64-v8a.started && -f $BASE_DIR/x86.started ]]; then break; fi
+  sleep 0.1
+done
+[[ -f $BASE_DIR/arm64-v8a.started && -f $BASE_DIR/x86.started ]]
+FIXTURE
+fixture -abis=arm64,x86 -opus --abi-jobs=2 --jobs=4 --clean
+[[ $(wc -l < builds) -eq 9 ]]
+[[ $(wc -l < external-builds) -eq 3 ]]
+[[ $(cat stats/text-relocations-static.txt) == $'Static archives for arm64-v8a\nStatic archives for x86' ]]
+cat >> scripts/ffmpeg/build-static.sh <<'FIXTURE'
+if [[ $ANDROID_ABI == x86 ]]; then exit 3; fi
+sleep 0.1
+touch "$BASE_DIR/worker-finished"
+FIXTURE
+expect_failure fixture -abis=arm64,x86 -opus --abi-jobs=2 --jobs=4
+[[ -f worker-finished && ! -e build/ffmpeg-static/x86/.inputs ]]
+echo "Cache eviction and parallel worker tests passed"
