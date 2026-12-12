@@ -64,6 +64,12 @@ def jni_progress(folder, case, row):
         result.update(target_batches=20, target_commands=1000 if case == 'device.jni-commands' else 0)
         for index, window in enumerate(windows):
             window['through_batch'] = 10 + index * 5
+        if len(windows) == 3:
+            # Keep signed changes. One collection can dominate the net change
+            # even when most individual batches allocate at a steady rate.
+            heap = [sample['native_heap_bytes'] for sample in series[5:]]
+            result['median_heap_delta_bytes_per_batch'] = median(b - a for a, b in zip(heap, heap[1:]))
+            result['heap_window_delta_bytes'] = windows[-1]['native_heap_bytes'] - windows[0]['native_heap_bytes']
     if continuity and len(series) >= 22:
         result['boundary_delta'] = {k: series[21][k] - series[20][k] for k in trends.RESOURCES}
     return result

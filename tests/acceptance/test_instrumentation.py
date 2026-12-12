@@ -38,11 +38,14 @@ class InstrumentationTests(unittest.TestCase):
                           jni_cancel_queued=pairs, jni_cancel_released=pairs, jni_samples=21)
             samples = [dict(batch=i, commands=i * step, cancel_max_ms=i if pairs else 0,
                             **dict.fromkeys(run.trends.RESOURCES, 100 + i)) for i in range(21)]
+            if name == 'jni-sampling':
+                for sample in samples[12:]:
+                    sample['native_heap_bytes'] -= 40
             text = ''.join('INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(sample)
                            + '\nINSTRUMENTATION_STATUS_CODE: 1\n' for sample in samples)
             verdict, reason, metrics = self.replay(name, fields, text)
             self.assertEqual(verdict, 'PASS', reason)
-            self.assertEqual(metrics['native_heap_bytes_window_3'], 118)
+            self.assertEqual(metrics['native_heap_bytes_window_3'], 78 if name == 'jni-sampling' else 118)
             case = 'device.' + name
             log = self.directory / 'logs' / (case + '.log')
             (log.parent / (name + '.log')).rename(log)
@@ -67,6 +70,9 @@ class InstrumentationTests(unittest.TestCase):
         self.assertEqual(set(controls), run.JNI_CONTROLS)
         self.assertEqual(controls['device.jni-cancel']['target_commands'], 0)
         self.assertEqual(controls['device.jni-sampling']['window_medians'][2]['through_batch'], 20)
+        self.assertEqual(controls['device.jni-sampling']['median_heap_delta_bytes_per_batch'], 1)
+        self.assertEqual(controls['device.jni-sampling']['heap_window_delta_bytes'], -30)
+        self.assertEqual(controls['device.jni-commands']['heap_window_delta_bytes'], 10)
         manifest = self.directory / 'manifests/device.jni-sampling.json'
         run.save(manifest, dict(snap, device='different'))
         with self.assertRaisesRegex(ValueError, 'manifest mismatch'):

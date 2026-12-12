@@ -11,9 +11,9 @@ import com.haoxiqiang.ffmpeg.FFmpeg;
 
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
+import java.io.BufferedInputStream;
 import java.io.File;
-import java.io.FileReader;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.concurrent.CountDownLatch;
@@ -212,12 +212,20 @@ final class JniSoak {
     }
 
     private static long rssKb() throws IOException {
-        try (BufferedReader status = new BufferedReader(new FileReader("/proc/self/status"))) {
-            String line;
-            while ((line = status.readLine()) != null) {
-                if (line.startsWith("VmRSS:")) {
-                    return Long.parseLong(line.substring(6).trim().split("\\s+")[0]);
+        // Avoid allocating a charset decoder and a regex matcher on every heap sample.
+        try (BufferedInputStream status = new BufferedInputStream(new FileInputStream("/proc/self/status"))) {
+            StringBuilder line = new StringBuilder();
+            for (int b; (b = status.read()) != -1; ) {
+                if (b != '\n') {
+                    line.append((char) b);
+                    continue;
                 }
+                if (line.indexOf("VmRSS:") == 0) {
+                    String value = line.substring(6).trim();
+                    if (!value.endsWith(" kB")) throw new IOException("Unexpected VmRSS unit");
+                    return Long.parseLong(value.substring(0, value.length() - 3).trim());
+                }
+                line.setLength(0);
             }
         }
         throw new IOException("Missing VmRSS");
