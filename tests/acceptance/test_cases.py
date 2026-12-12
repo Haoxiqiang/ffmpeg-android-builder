@@ -34,6 +34,7 @@ class DeviceCases(unittest.TestCase):
         self.qemu = '0'
         self.cpu = '0-3'
         self.gpu = 'GLES: host'
+        self.vulkan = '[ro.hardware.vulkan]: [ranchu]'
         self.getconf = True
         self.devices = ['emulator-5554']
         self.opts = dict(suite='regression', abi=['x86_64', 'arm64-v8a'], api=21,
@@ -74,7 +75,7 @@ class DeviceCases(unittest.TestCase):
         if args == ('adb', 'shell', 'getprop'):
             return '\n'.join(['[ro.build.version.sdk]: [35]', '[ro.product.model]: [fixture]',
                               '[ro.build.fingerprint]: [system-build]',
-                              f'[ro.product.cpu.abi]: [{self.abi}]', f'[ro.kernel.qemu]: [{self.qemu}]'])
+                              self.vulkan, f'[ro.product.cpu.abi]: [{self.abi}]', f'[ro.kernel.qemu]: [{self.qemu}]'])
         if args == ('adb', 'shell', 'getconf', 'PAGE_SIZE'):
             if not self.getconf:
                 raise cases.Blocked('No getconf')
@@ -104,6 +105,9 @@ class DeviceCases(unittest.TestCase):
         self.cpu = '0-1'
         self.assertNotEqual(initial, self.snapshot())
         self.cpu = '0-3'
+        self.vulkan = ''
+        self.assertNotEqual(initial, self.snapshot())
+        self.vulkan = '[ro.hardware.vulkan]: [ranchu]'
         self.gpu = 'GLES: swiftshader'
         self.assertNotEqual(initial, self.snapshot())
         self.gpu = 'unavailable'

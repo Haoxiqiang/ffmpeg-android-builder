@@ -84,7 +84,8 @@ def device(options):
         gpu = re.search(r'^\s*GLES:\s*(\S[^\r\n]*)', compositor, re.M)
         if not re.fullmatch(r'[0-9,-]+', cpu) or not gpu:
             raise Blocked('Incomplete emulator CPU/GPU identity')
-        info.update(cpu=cpu, gpu=gpu[1].strip())
+        info.update(cpu=cpu, gpu=gpu[1].strip(), egl=props.get('ro.hardware.egl'),
+                    vulkan=props.get('ro.hardware.vulkan'))
     if options['suite'] == 'release' and (info['emulator'] or info['abi'] != 'arm64-v8a'
                                           or serial != os.getenv('FFMPEG_RELEASE_SERIAL')):
         raise Blocked('Release requires the designated physical ARM64 device')
