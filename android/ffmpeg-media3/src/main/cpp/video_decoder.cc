@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "rgba_copy.h"
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/imgutils.h>
@@ -52,38 +54,6 @@ bool configure(JNIEnv* env, Decoder* decoder, jbyteArray csd) {
   context->pkt_timebase = {1, 1000000};
   context->thread_count = 2;
   return avcodec_open2(context, codec, nullptr) == 0;
-}
-
-int rgbaStride(int width) {
-  // Keep vectorized swscale writes out of adjacent rows when the source is cropped.
-  return (width * 4 + 63) & ~63;
-}
-
-void copyPixels(const uint8_t* source, const ANativeWindow_Buffer& buffer,
-                int width, int height, int rotation) {
-  const bool transpose = rotation == 90 || rotation == 270;
-  const int rowBytes = rgbaStride(transpose ? height : width);
-  auto* row = static_cast<uint8_t*>(buffer.bits);
-  for (int y = 0; y < height; y++, row += buffer.stride * 4) {
-    if (rotation == 0) {
-      memcpy(row, source + y * rowBytes, width * 4);
-      continue;
-    }
-    for (int x = 0; x < width; x++) {
-      int sx, sy;
-      if (rotation == 90) {
-        sx = y;
-        sy = width - 1 - x;
-      } else if (rotation == 270) {
-        sx = height - 1 - y;
-        sy = x;
-      } else {
-        sx = width - 1 - x;
-        sy = height - 1 - y;
-      }
-      memcpy(row + x * 4, source + sy * rowBytes + sx * 4, 4);
-    }
-  }
 }
 
 }  // namespace
@@ -137,7 +107,7 @@ extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeReceive)(
       ? frame->best_effort_timestamp : frame->pts;
   if (pts == AV_NOPTS_VALUE || frame->width <= 0 || frame->height <= 0 ||
       frame->width > (INT32_MAX - 63) / 4 ||
-      rgbaStride(frame->width) > (INT32_MAX - 64) / frame->height) {
+      rgba::stride(frame->width) > (INT32_MAX - 64) / frame->height) {
     return AVERROR_INVALIDDATA;
   }
   const int matrix = frame->colorspace == AVCOL_SPC_UNSPECIFIED
@@ -169,7 +139,7 @@ extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeConvert)(
   auto* decoder = reinterpret_cast<Decoder*>(handle);
   AVFrame* frame = decoder->frame;
   auto* pixels = static_cast<uint8_t*>(env->GetDirectBufferAddress(output));
-  const int stride = rgbaStride(frame->width);
+  const int stride = rgba::stride(frame->width);
   if (!pixels || env->GetDirectBufferCapacity(output) < stride * frame->height + 64) {
     return AVERROR(EINVAL);
   }
@@ -195,7 +165,9 @@ extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeConvert)(
 extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeRender)(
     JNIEnv* env, jclass, jobject output, jint width, jint height, jint rotation, jobject surface) {
   auto* pixels = static_cast<uint8_t*>(env->GetDirectBufferAddress(output));
-  if (!pixels) return -EINVAL;
+  if (!pixels || !rgba::fits(width, height, rotation, env->GetDirectBufferCapacity(output))) {
+    return -EINVAL;
+  }
   ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
   if (!window) return -ENODEV;
   int status = 0;
@@ -207,8 +179,10 @@ extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeRender)(
   if (status == 0) status = ANativeWindow_lock(window, &buffer, nullptr);
   if (status == 0) {
     if (buffer.width == width && buffer.height == height && buffer.stride >= width &&
-        buffer.format == WINDOW_FORMAT_RGBA_8888 && buffer.bits) {
-      copyPixels(pixels, buffer, width, height, rotation);
+        buffer.format == WINDOW_FORMAT_RGBA_8888 && buffer.bits &&
+        static_cast<size_t>(buffer.stride) <= SIZE_MAX / 4 / height) {
+      rgba::copy(pixels, static_cast<uint8_t*>(buffer.bits), static_cast<size_t>(buffer.stride) * 4,
+                 width, height, rotation);
     } else {
       status = -EINVAL;
     }

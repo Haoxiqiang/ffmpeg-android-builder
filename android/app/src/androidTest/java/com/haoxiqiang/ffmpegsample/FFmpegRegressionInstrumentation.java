@@ -195,7 +195,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         }
 
         try {
-            if (useGl) com.haoxiqiang.ffmpeg.media3.YuvRegression.run(this, result);
+            com.haoxiqiang.ffmpeg.media3.YuvRegression.run(this, result, useGl);
             new Media3Regression(this, useGl).run(result);
         } catch (Exception | AssertionError error) {
             android.util.Log.e("Media3Regression", "Playback regression failed", error);

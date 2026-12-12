@@ -185,6 +185,18 @@ def _execute(case, command, log, deadline, env=None):
                 if re.findall(rf'^INSTRUMENTATION_RESULT: {field}=(.*)$', text, re.M) != [value]:
                     return 'FAIL', f'Missing or invalid {field} for API {api[0]}', metrics
             metrics['saf_media_store_checked'] = int(expected == 'PASS')
+            if case == 'device.regression':
+                renderer = command[-1]
+                supported = int(api[0]) >= 24
+                required = {'media3_renderer': renderer,
+                            renderer + '_pixels': 'PASS' if supported else 'UNAVAILABLE_API_24'}
+                if supported:
+                    required.update({renderer + '_pixel_frames': '16', renderer + '_pixel_checks': '64'})
+                    if not 0 <= metrics.get(renderer + '_pixel_max_error', -1) <= 4:
+                        return 'FAIL', 'Missing or invalid pixel error', metrics
+                for field, value in required.items():
+                    if re.findall(rf'^INSTRUMENTATION_RESULT: {field}=(.*)$', text, re.M) != [value]:
+                        return 'FAIL', f'Missing or invalid {field} for API {api[0]}', metrics
         if case.startswith('device.benchmark'):
             samples = {}
             for name, values in re.findall(r'^INSTRUMENTATION_RESULT: (\w+_samples_\w+)=(.+)$', text, re.M):

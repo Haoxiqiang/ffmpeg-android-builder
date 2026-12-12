@@ -16,7 +16,9 @@ import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.ViewGroup;
 
+import androidx.media3.common.Format;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.decoder.VideoDecoderOutputBuffer;
 
 import com.haoxiqiang.ffmpegsample.MainActivity;
 
@@ -25,7 +27,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Check the actual window buffer after GLES presentation, independently of demux and decode. */
+/** Check the actual window buffer after CPU or GLES presentation, independently of demux and decode. */
 @UnstableApi
 public final class YuvRegression {
     private static final int WIDTH = 128, HEIGHT = 96;
@@ -46,9 +48,11 @@ public final class YuvRegression {
 
     private YuvRegression() {}
 
-    public static void run(Instrumentation instrumentation, Bundle result) throws Exception {
+    public static void run(Instrumentation instrumentation, Bundle result, boolean useGl)
+            throws Exception {
+        String prefix = useGl ? "gles_" : "cpu_";
         if (Build.VERSION.SDK_INT < 24) {
-            result.putString("gles_pixels", "UNAVAILABLE_API_24");
+            result.putString(prefix + "pixels", "UNAVAILABLE_API_24");
             return;
         }
         Intent intent = new Intent(instrumentation.getTargetContext(), MainActivity.class)
@@ -77,7 +81,7 @@ public final class YuvRegression {
             if (!ready.await(5, TimeUnit.SECONDS) || target.get() == null) {
                 throw new AssertionError("No Surface for pixel test");
             }
-            verify(target.get(), result);
+            verify(target.get(), result, useGl, prefix);
         } finally {
             instrumentation.runOnMainSync(screen::finish);
             instrumentation.waitForIdleSync();
@@ -101,9 +105,30 @@ public final class YuvRegression {
         return data;
     }
 
+    private static void drawRgba(Surface surface, int w, int h, int turn, int[] colors)
+            throws FfmpegDecoderException {
+        int stride = (w * 4 + 63) & ~63;
+        ByteBuffer data = ByteBuffer.allocateDirect(stride * h);
+        for (int y = 0; y < h; y++) {
+            data.position(y * stride);
+            for (int x = 0; x < w; x++) {
+                int rgb = colors[(y < h / 2 ? 0 : 2) + (x < w / 2 ? 0 : 1)];
+                data.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 255);
+            }
+        }
+        VideoDecoderOutputBuffer output = new VideoDecoderOutputBuffer(buffer -> {});
+        output.data = data;
+        output.format = new Format.Builder().setRotationDegrees(turn * 90).build();
+        boolean swap = turn % 2 != 0;
+        output.initForPrivateFrame(swap ? h : w, swap ? w : h);
+        FfmpegVideoDecoder.render(output, surface);
+    }
+
     @TargetApi(24)
-    private static void verify(Surface surface, Bundle result) throws Exception {
-        YuvSurface renderer = new YuvSurface();
+    private static void verify(Surface surface, Bundle result, boolean useGl, String prefix)
+            throws Exception {
+        if (!useGl && !FfmpegLibrary.isAvailable()) throw new AssertionError("Missing Media3 bridge");
+        YuvSurface renderer = useGl ? new YuvSurface() : null;
         Handler handler = new Handler(Looper.getMainLooper());
         Bitmap bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
         int frames = 0, maxError = 0;
@@ -111,9 +136,13 @@ public final class YuvRegression {
             for (int color = 0; color < RGB.length; color++) {
                 // Exercise changing texture storage and odd chroma dimensions.
                 int w = 64 + color, h = 48 + color;
-                ByteBuffer pixels = pattern(w, h);
+                ByteBuffer pixels = useGl ? pattern(w, h) : null;
                 for (int turn = 0; turn < ORDER.length; turn++) {
-                    renderer.draw(surface, pixels, w, h, turn * 90, color < 2 ? 5 : 1, color % 2 == 1);
+                    if (useGl) {
+                        renderer.draw(surface, pixels, w, h, turn * 90, color < 2 ? 5 : 1, color % 2 == 1);
+                    } else {
+                        drawRgba(surface, w, h, turn, RGB[color]);
+                    }
                     CountDownLatch copied = new CountDownLatch(1);
                     int[] status = new int[1];
                     PixelCopy.request(surface, bitmap, code -> {
@@ -137,14 +166,14 @@ public final class YuvRegression {
                             maxError = Math.max(maxError, delta);
                         }
                     }
-                    result.putInt("gles_pixel_frames", ++frames);
-                    result.putInt("gles_pixel_checks", frames * 4);
-                    result.putInt("gles_pixel_max_error", maxError);
+                    result.putInt(prefix + "pixel_frames", ++frames);
+                    result.putInt(prefix + "pixel_checks", frames * 4);
+                    result.putInt(prefix + "pixel_max_error", maxError);
                 }
             }
-            result.putString("gles_pixels", "PASS");
+            result.putString(prefix + "pixels", "PASS");
         } finally {
-            renderer.release();
+            if (renderer != null) renderer.release();
             bitmap.recycle();
         }
     }

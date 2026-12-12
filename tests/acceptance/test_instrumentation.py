@@ -19,11 +19,14 @@ class InstrumentationTests(unittest.TestCase):
         self.directory = Path(work.name)
         (self.directory / 'logs').mkdir()
 
-    def replay(self, case, fields, status=''):
+    def replay(self, case, fields, status='', renderer='cpu'):
         result = dict(summary='PASS', **fields)
         lines = ''.join(f'INSTRUMENTATION_RESULT: {key}={value}\n' for key, value in result.items())
         log = self.directory / 'logs' / (case + '.log')
-        return run.execute('device.' + case, [sys.executable, '-c', f'print({status + lines!r})'], log)
+        command = [sys.executable, '-c', f'print({status + lines!r})']
+        if case == 'regression':
+            command += ['regression', renderer]
+        return run.execute('device.' + case, command, log)
 
     def test_saf_api_gate(self):
         fields = dict(saf_checks=13, saf='PASS', saf_stall='PASS', saf_media_store='UNAVAILABLE_API_29')
@@ -43,9 +46,28 @@ class InstrumentationTests(unittest.TestCase):
             self.assertEqual(self.replay('saf', partial, header)[0], 'FAIL')
         self.assertEqual(self.replay('saf', fields)[0], 'FAIL')
 
+    def test_pixel_gate(self):
+        fields = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=25, media3_renderer='gles',
+                      saf_checks=13, saf='PASS', saf_stall='PASS', saf_media_store='UNAVAILABLE_API_29')
+        def check(api, **extra):
+            header = f'Testing Android API {api} (arm64-v8a)\n'
+            return self.replay('regression', dict(fields, **extra), header, 'gles')[0]
+
+        self.assertEqual(check(23, gles_pixels='UNAVAILABLE_API_24'), 'PASS')
+        self.assertEqual(check(24, gles_pixels='UNAVAILABLE_API_24'), 'FAIL')
+        fields.update(gles_pixels='PASS', gles_pixel_frames=16, gles_pixel_checks=64)
+        self.assertEqual(check(24), 'FAIL')
+        fields['gles_pixel_max_error'] = 4
+        self.assertEqual(check(24), 'PASS')
+        self.assertEqual(check(24, media3_renderer='cpu'), 'FAIL')
+        self.assertEqual(check(24, gles_pixel_max_error=5), 'FAIL')
+        self.assertEqual(check(24, gles_pixel_checks=63), 'FAIL')
+
     def test_drift_and_eos(self):
         header = 'Testing Android API 37 (arm64-v8a)\n'
         metrics = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=100,
+                       media3_renderer='cpu', cpu_pixels='PASS', cpu_pixel_max_error=0,
+                       cpu_pixel_frames=16, cpu_pixel_checks=64,
                        saf='PASS', saf_stall='PASS', saf_media_store='PASS')
         self.assertEqual(self.replay('regression', metrics, header)[0], 'FAIL')
         metrics['saf_checks'] = 13

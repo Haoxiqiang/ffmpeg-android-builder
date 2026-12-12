@@ -219,7 +219,7 @@ python3 tools/verify/run.py run --suite matrix --abi arm64-v8a --serial "$ANDROI
 
 可在生成时追加 `--case 480p24` 缩小范围。以运行快照中的 matrix 列表为准。
 测试逐条检查解码器选择、首帧、音频推进和尾帧，记录首帧时间和丢帧数。
-旋转与颜色用例只验证可播放性，画面方向和像素值需要单独核对。
+样片矩阵只验证可播放性。下方的色块检查覆盖渲染方向和像素值，无法验证视频元数据解析。
 
 ## 对比 CPU 和 GLES 渲染
 
@@ -233,9 +233,13 @@ python3 tools/verify/run.py run --suite matrix --renderer gles --serial "$ANDROI
 python3 tools/verify/run.py run --case device.playback-soak --renderer gles --serial "$ANDROID_SERIAL"
 ```
 
-API 24 及以上的 GLES 回归用 PixelCopy 读取合成画面。BT.601 和 BT.709 各测全范围与
-有限范围，分别旋转 0、90、180、270 度，每帧检查四个色块，各通道误差上限为 4。
-旧版 Android 会标记 `UNAVAILABLE_API_24`。此检查独立于视频样本的元数据解析。
+API 24 及以上的 `device.regression` 用 PixelCopy 从 Surface 读取画面。
+CPU 路径使用行对齐的 RGBA 色块，覆盖奇数宽高和行尾填充。GLES 路径使用 YUV 色块，
+覆盖 BT.601 和 BT.709 的全范围与有限范围。每条路径检查 0、90、180、270 度四个方向，
+共 16 帧、64 个色块，各通道误差上限为 4。旧版 Android 标记 `UNAVAILABLE_API_24`。
+
+仅修改 CPU 复制逻辑时，可先运行 `python3 -B -m unittest discover -s tests/native-consumer -p test_rgba.py`。
+它用主机 C++ 编译器逐像素核对 336 组尺寸、旋转和行填充组合，无需启动模拟器。
 
 循环播放预热两秒后读取 Media3 的视频解码器计数器，以差值记录实际渲染帧数
 （`media3_rendered_frames`）、丢帧数（`media3_dropped_frames`）和跳至关键帧次数
