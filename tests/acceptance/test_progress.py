@@ -1,4 +1,5 @@
 """Inspect a partial run without promoting its status to PASS."""
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -11,6 +12,57 @@ import run
 
 
 class ProgressTests(unittest.TestCase):
+    def test_live_jni_only_reports_complete_samples_and_windows(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            run.save(folder / 'plan.json', dict(profile='default'))
+            log = folder / 'logs/device.jni-soak.log'
+            log.parent.mkdir()
+            (log.parent / 'device.playback-quick.log').write_text('playback')
+            with self.assertRaisesRegex(ValueError, 'Missing JNI'):
+                progress.inspect(folder, jni=True)
+            lines = []
+            for i in range(21):
+                sample = dict(commands=i * 50, cancel_max_ms=i, **dict.fromkeys(run.trends.RESOURCES, 100 + i))
+                lines.append('INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(sample)
+                             + '\nINSTRUMENTATION_STATUS_CODE: 1\n')
+            log.write_text(''.join(lines[:16]) + lines[16][:44])
+            self.assertEqual(progress.inspect(folder)['case'], 'device.playback-quick')
+            result = progress.inspect(folder, jni=True)
+            self.assertEqual(result['status'], 'UNFINISHED')
+            self.assertEqual(result['latest']['commands'], 750)
+            self.assertEqual([w['fds'] for w in result['window_medians']], [108, 113])
+            log.write_text(lines[0] + lines[2])
+            with self.assertRaisesRegex(ValueError, 'sample at command'):
+                progress.inspect(folder, jni=True)
+
+    def test_jni_quick_rechecks_saved_evidence(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            run.save(folder / 'plan.json', dict(profile='default'))
+            log = folder / 'logs/device.jni-quick.log'
+            log.parent.mkdir()
+            series = [dict(commands=i * 50, cancel_max_ms=i, **dict.fromkeys(run.trends.RESOURCES, 10))
+                      for i in range(3)]
+            counts = dict(jni_commands=100, jni_cancel_running=10, jni_cancel_queued=10,
+                          jni_cancel_released=10, jni_samples=3)
+            log.write_text(''.join('INSTRUMENTATION_STATUS: jni_sample=' + json.dumps(s)
+                                   + '\nINSTRUMENTATION_STATUS_CODE: 1\n' for s in series)
+                           + ''.join(f'INSTRUMENTATION_RESULT: {k}={v}\n' for k, v in counts.items())
+                           + 'INSTRUMENTATION_RESULT: summary=PASS\n')
+            row = dict(id='device.jni-quick', status='PASS', log_sha256=run.sha(log),
+                       metrics=dict(counts, cancel_max_ms=2))
+            run.save(folder / 'results.json', dict(results=[row]))
+            saved = folder / 'metrics/jni-quick.json'
+            run.save(saved, series)
+            self.assertEqual(progress.inspect(folder)['window_medians'], [])
+            run.save(saved, series[:-1])
+            with self.assertRaisesRegex(ValueError, 'differ from log'):
+                progress.inspect(folder)
+            log.write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'checksum'):
+                progress.inspect(folder)
+
     def test_reanalyze_is_read_only_and_selects_trace(self):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)

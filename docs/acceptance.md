@@ -245,6 +245,16 @@ FD、线程数、Native Heap 字节和 RSS KiB 分开判断。
 python3 tools/verify/run.py run --suite jni-calibration --serial "$ANDROID_SERIAL"
 ```
 
+每次启动时记下终端打印的运行 ID。可在另一终端查询进度，也可在结束后离线复核。
+
+```bash
+python3 tools/verify/progress.py "$run_id" --jni
+```
+
+`latest` 是最后一组完整采样。`window_medians` 在第 500、750、1,000 条命令后依次列出
+三个窗口的中位数。追加 `--series` 可查看所有采样。中断或尚未写完的日志不能证明通过。
+在 daily 或 release 等组合套件中，`--jni` 只查看 JNI 记录。100 条命令的短测没有完整窗口。
+
 检查每轮的 `metrics/jni.json` 和 `logs/device.jni-soak.log`，排除持续泄漏后，
 用三个不同 ID 生成待审核阈值。为发布校准时，使用指定 ARM64 真机和 default 配置。
 
