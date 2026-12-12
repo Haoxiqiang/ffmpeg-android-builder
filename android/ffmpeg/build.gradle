@@ -1,0 +1,369 @@
+plugins {
+    id "com.android.library"
+    id "maven-publish"
+}
+
+group = "com.haoxiqiang.ffmpeg"
+version = "0.1.0-local"
+
+File repositoryRoot = file("../..")
+File nativeOutputRoot = new File(repositoryRoot, "output/android")
+File androidProjectRoot = rootProject.projectDir
+File localPropertiesFile = new File(androidProjectRoot, "local.properties")
+
+def prebuilt = providers.gradleProperty("ffmpegPrebuilt").getOrElse("false")
+if (!(prebuilt in ["true", "false"])) {
+    throw new GradleException("ffmpegPrebuilt must be true or false")
+}
+def selectedAbis = rootProject.nativeAbis
+def stagedJni = layout.buildDirectory.dir("generated/ffmpeg/jniLibs")
+def ffmpegSdkHome = providers.gradleProperty("ffmpegSdkHome").orNull
+def ffmpegNdkHome = providers.gradleProperty("ffmpegNdkHome").orNull
+
+def loadLocalProperties = {
+    Properties properties = new Properties()
+    if (localPropertiesFile.isFile()) {
+        localPropertiesFile.withInputStream { inputStream ->
+            properties.load(inputStream)
+        }
+    }
+    return properties
+}
+
+def resolveSdkHome = {
+    if (ffmpegSdkHome != null && !ffmpegSdkHome.trim().isEmpty()) {
+        return ffmpegSdkHome.trim()
+    }
+
+    String fromEnvironment = System.getenv("ANDROID_SDK_HOME")
+    if (fromEnvironment) {
+        return fromEnvironment
+    }
+
+    String fromSdkRoot = System.getenv("ANDROID_SDK_ROOT")
+    if (fromSdkRoot) {
+        return fromSdkRoot
+    }
+
+    String fromAndroidHome = System.getenv("ANDROID_HOME")
+    if (fromAndroidHome) {
+        return fromAndroidHome
+    }
+
+    String fromLocalProperties = loadLocalProperties().getProperty("sdk.dir")
+    return fromLocalProperties ?: null
+}
+
+def parseVersionTokens = { String value ->
+    value.tokenize(".-_").collect { token ->
+        token.isInteger() ? Integer.parseInt(token) : token
+    }
+}
+
+def compareVersionNames = { String left, String right ->
+    List leftTokens = parseVersionTokens(left)
+    List rightTokens = parseVersionTokens(right)
+    int count = Math.max(leftTokens.size(), rightTokens.size())
+
+    for (int index = 0; index < count; index++) {
+        Object leftToken = index < leftTokens.size() ? leftTokens[index] : 0
+        Object rightToken = index < rightTokens.size() ? rightTokens[index] : 0
+
+        if (leftToken instanceof Integer && rightToken instanceof Integer) {
+            int comparison = leftToken <=> rightToken
+            if (comparison != 0) {
+                return comparison
+            }
+            continue
+        }
+
+        int comparison = leftToken.toString() <=> rightToken.toString()
+        if (comparison != 0) {
+            return comparison
+        }
+    }
+
+    return 0
+}
+
+def resolveNdkHome = {
+    if (ffmpegNdkHome != null && !ffmpegNdkHome.trim().isEmpty()) {
+        return ffmpegNdkHome.trim()
+    }
+
+    String fromEnvironment = System.getenv("ANDROID_NDK_HOME")
+    if (fromEnvironment) {
+        return fromEnvironment
+    }
+
+    String fromNdkRoot = System.getenv("ANDROID_NDK_ROOT")
+    if (fromNdkRoot) {
+        return fromNdkRoot
+    }
+
+    String fromLocalProperties = loadLocalProperties().getProperty("ndk.dir")
+    if (fromLocalProperties) {
+        return fromLocalProperties
+    }
+
+    String sdkHome = resolveSdkHome()
+    if (!sdkHome) {
+        return null
+    }
+
+    File ndkRoot = new File(sdkHome, "ndk")
+    File[] ndkDirectories = ndkRoot.isDirectory()
+            ? ndkRoot.listFiles({ File file -> file.isDirectory() } as FileFilter)
+            : new File[0]
+
+    if (ndkDirectories.length == 0) {
+        return null
+    }
+
+    ndkDirectories.sort { left, right -> compareVersionNames(left.name, right.name) }
+    String fromSdkDirectory = ndkDirectories[-1].absolutePath
+    if (fromSdkDirectory) {
+        return fromSdkDirectory
+    }
+
+    return null
+}
+
+android {
+    namespace "com.haoxiqiang.ffmpeg"
+    compileSdk 36
+
+    defaultConfig {
+        minSdk rootProject.nativeApi
+        consumerProguardFiles "consumer-rules.pro"
+    }
+
+    // build.sh strips and verifies the binary. A second strip would invalidate its hash.
+    packaging {
+        jniLibs.keepDebugSymbols += ["**/libffmpeg.so"]
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs += ["../../java"]
+            jniLibs.srcDirs = [stagedJni]
+        }
+    }
+
+    publishing {
+        singleVariant("release") {
+            withSourcesJar()
+        }
+    }
+}
+
+// Native cache ownership stays with build.sh, including source and NDK changes.
+tasks.register("prepareFfmpegNative", Exec) {
+    group = "build"
+    onlyIf { prebuilt == "false" }
+    workingDir repositoryRoot
+    executable new File(repositoryRoot, "build.sh").absolutePath
+    args "--target=android", "--profile=${rootProject.nativeProfile}",
+            "-abis=${selectedAbis.join(',')}", "-android=${rootProject.nativeApi}"
+
+    doFirst {
+        String sdk = resolveSdkHome()
+        String ndk = resolveNdkHome()
+        if (!sdk || !ndk) {
+            throw new GradleException("Set -PffmpegSdkHome and -PffmpegNdkHome or configure the SDK and NDK environment")
+        }
+        environment "ANDROID_SDK_HOME", sdk
+        environment "ANDROID_NDK_HOME", ndk
+    }
+}
+
+tasks.register("verifyFfmpegNative") {
+    dependsOn "prepareFfmpegNative"
+    doLast {
+        selectedAbis.each { abi ->
+            File library = new File(nativeOutputRoot, "${abi}/libffmpeg.so")
+            File manifest = new File(nativeOutputRoot, "${abi}/manifest.json")
+            if (!library.isFile() || !library.length() || !manifest.isFile()) {
+                throw new GradleException("Missing libffmpeg.so or manifest.json for ${abi}")
+            }
+            def metadata = new groovy.json.JsonSlurper().parse(manifest)
+            if (metadata.abi != abi || metadata.profile != rootProject.nativeProfile ||
+                    metadata.androidApi != rootProject.nativeApi) {
+                throw new GradleException("Native ABI, profile or Android API mismatch in ${manifest}")
+            }
+            def digest = java.security.MessageDigest.getInstance("SHA-256")
+            library.eachByte(65536) { buffer, count -> digest.update(buffer, 0, count) }
+            if (metadata.sha256 != digest.digest().encodeHex().toString()) {
+                throw new GradleException("Native SHA-256 mismatch for ${library}")
+            }
+        }
+    }
+}
+
+tasks.register("stageFfmpegNative", Sync) {
+    dependsOn "verifyFfmpegNative"
+    from nativeOutputRoot
+    include selectedAbis.collect { "${it}/libffmpeg.so".toString() }
+    into stagedJni
+}
+
+tasks.named("preBuild").configure {
+    dependsOn "stageFfmpegNative"
+}
+
+def releaseAar = layout.buildDirectory.file("outputs/aar/ffmpeg-release.aar")
+def splitDirectory = layout.buildDirectory.dir("outputs/aar/abi")
+
+afterEvaluate {
+    publishing {
+        publications {
+            release(MavenPublication) {
+                from components.release
+                selectedAbis.each { abi ->
+                    artifact(splitDirectory.map { it.file("ffmpeg-release-${abi}.aar") }) {
+                        classifier = abi
+                        extension = "aar"
+                        builtBy tasks.named("packageAbiSplitAars")
+                    }
+                }
+                groupId = project.group
+                artifactId = "ffmpeg-android"
+                version = project.version
+
+                pom {
+                    name = "FFmpeg Android"
+                    description = "Android Java and JNI wrapper packaged with libffmpeg.so."
+                    url = "https://github.com/Javernaut/ffmpeg-android-maker"
+                    licenses {
+                        license {
+                            name = "See packaged FFmpeg NOTICE and build script license assets"
+                            url = "https://github.com/Javernaut/ffmpeg-android-maker"
+                        }
+                    }
+                }
+            }
+        }
+
+        repositories {
+            maven {
+                name = "localRelease"
+                url = layout.buildDirectory.dir("repo")
+            }
+        }
+    }
+}
+
+def verifyAar = { File archive, List abis ->
+    if (!archive.isFile()) {
+        throw new GradleException("Missing AAR: ${archive}")
+    }
+    new java.util.zip.ZipFile(archive).withCloseable { zip ->
+        def required = ["AndroidManifest.xml", "classes.jar", "proguard.txt",
+                        "assets/ffmpeg/LICENSE-BUILD-SCRIPTS.txt", "assets/ffmpeg/NOTICE.txt"]
+        required.each { path ->
+            if (!zip.getEntry(path)?.size) {
+                throw new GradleException("${archive.name} is missing or has empty ${path}")
+            }
+        }
+        def expected = abis.collect { "jni/${it}/libffmpeg.so".toString() }.sort()
+        def actual = []
+        zip.entries().each { entry ->
+            if (entry.name.endsWith(".so")) {
+                if (!entry.size) {
+                    throw new GradleException("Empty library ${entry.name} in ${archive.name}")
+                }
+                actual.add(entry.name)
+            }
+        }
+        if (actual.sort() != expected) {
+            throw new GradleException("${archive.name} expected ${expected}, got ${actual}")
+        }
+        abis.each { abi ->
+            def digest = java.security.MessageDigest.getInstance("SHA-256")
+            def entry = zip.getEntry("jni/${abi}/libffmpeg.so")
+            zip.getInputStream(entry).withCloseable { stream ->
+                stream.eachByte(65536) { buffer, count -> digest.update(buffer, 0, count) }
+            }
+            def manifest = new File(nativeOutputRoot, "${abi}/manifest.json")
+            if (new groovy.json.JsonSlurper().parse(manifest).sha256 != digest.digest().encodeHex().toString()) {
+                throw new GradleException("Packaged library differs from ${manifest}")
+            }
+        }
+        def classes = [] as Set
+        new java.util.jar.JarInputStream(zip.getInputStream(zip.getEntry("classes.jar"))).withCloseable { jar ->
+            java.util.jar.JarEntry entry
+            while ((entry = jar.nextJarEntry) != null) {
+                classes.add(entry.name)
+            }
+        }
+        ['FFmpeg', 'FFmpeg$Result', 'FFmpeg$Session'].each { name ->
+            if (!classes.contains("com/haoxiqiang/ffmpeg/${name}.class".toString())) {
+                throw new GradleException("${archive.name} missing SDK class ${name}")
+            }
+        }
+    }
+    println "Verified ${archive.name} for ${abis}"
+}
+
+tasks.register("verifyReleaseAar") {
+    dependsOn "assembleRelease"
+    doLast {
+        verifyAar(releaseAar.get().asFile, selectedAbis)
+    }
+}
+
+tasks.register("packageAbiSplitAars") {
+    dependsOn "verifyReleaseAar"
+    doLast {
+        File sourceAar = releaseAar.get().asFile
+        File splitOutputDir = splitDirectory.get().asFile
+        delete splitOutputDir
+        splitOutputDir.mkdirs()
+
+        byte[] buffer = new byte[64 * 1024]
+        selectedAbis.each { abi ->
+            File splitAar = new File(splitOutputDir, "ffmpeg-release-${abi}.aar")
+
+            new java.util.zip.ZipInputStream(new FileInputStream(sourceAar)).withCloseable { input ->
+                new java.util.zip.ZipOutputStream(new FileOutputStream(splitAar)).withCloseable { output ->
+                    java.util.zip.ZipEntry entry
+                    while ((entry = input.nextEntry) != null) {
+                        String name = entry.name
+                        boolean includeEntry = !name.startsWith("jni/")
+                                || name == "jni/"
+                                || name.startsWith("jni/${abi}/")
+                        if (!includeEntry) {
+                            input.closeEntry()
+                            continue
+                        }
+
+                        java.util.zip.ZipEntry nextEntry = new java.util.zip.ZipEntry(name)
+                        output.putNextEntry(nextEntry)
+                        if (!entry.directory) {
+                            int bytesRead
+                            while ((bytesRead = input.read(buffer)) > 0) {
+                                output.write(buffer, 0, bytesRead)
+                            }
+                        }
+                        output.closeEntry()
+                        input.closeEntry()
+                    }
+                }
+            }
+
+            println "Packaged ${splitAar.name}"
+        }
+    }
+}
+
+tasks.register("verifyAbiSplitAars") {
+    dependsOn "packageAbiSplitAars"
+    doLast {
+        selectedAbis.each { abi ->
+            verifyAar(new File(splitDirectory.get().asFile, "ffmpeg-release-${abi}.aar"), [abi])
+        }
+    }
+}
+
+tasks.withType(PublishToMavenRepository).configureEach { dependsOn "verifyAbiSplitAars" }
+tasks.withType(PublishToMavenLocal).configureEach { dependsOn "verifyAbiSplitAars" }

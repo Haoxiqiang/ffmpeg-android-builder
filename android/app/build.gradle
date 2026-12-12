@@ -6,9 +6,12 @@ android {
     namespace "com.haoxiqiang.ffmpegsample"
     compileSdk 36
 
+    buildFeatures { buildConfig true }
+
     defaultConfig {
         applicationId "com.haoxiqiang.ffmpegsample"
-        minSdk 21
+        minSdk rootProject.nativeApi
+        buildConfigField "String", "FFMPEG_PROFILE", "\"${rootProject.nativeProfile}\""
         targetSdk 36
         versionCode 1
         versionName "1.0"

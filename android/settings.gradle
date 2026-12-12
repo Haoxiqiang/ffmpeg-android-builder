@@ -17,6 +17,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FFmpegJavaSample"
+rootProject.name = "FFmpegAndroid"
 include ":ffmpeg"
 include ":app"

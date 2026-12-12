@@ -1,0 +1,29 @@
+plugins {
+    id "com.android.application" version "8.9.3" apply false
+    id "com.android.library" version "8.9.3" apply false
+}
+
+// Resolve the SDK and sample's native contract once, including legacy CLI aliases.
+String profile = providers.gradleProperty("ffmpegProfile").getOrElse("cloak-remux")
+ext.nativeProfile = ["cloak": "cloak-remux", "cloak-min": "cloak-remux-min"].get(profile, profile)
+if (!(nativeProfile in ["default", "cloak-remux", "cloak-remux-min"])) {
+    throw new GradleException("Unknown ffmpegProfile: ${profile}")
+}
+
+String api = providers.gradleProperty("ffmpegAndroidApi").getOrElse(nativeProfile == "default" ? "21" : "26")
+if (!(api ==~ /[1-9][0-9]*/) || !api.isInteger() || api.toInteger() < 21 || api.toInteger() > 36) {
+    throw new GradleException("ffmpegAndroidApi must be between 21 and compileSdk (36): ${api}")
+}
+ext.nativeApi = api.toInteger()
+
+def allAbis = ["x86", "x86_64", "armeabi-v7a", "arm64-v8a"]
+String abiList = providers.gradleProperty("ffmpegAbis")
+        .getOrElse(nativeProfile == "default" ? allAbis.join(",") : "armeabi-v7a,arm64-v8a")
+ext.nativeAbis = abiList.split(",", -1).collect { value ->
+    String abi = value.trim()
+    abi = ["arm": "armeabi-v7a", "arm64": "arm64-v8a"].get(abi, abi)
+    if (!allAbis.contains(abi)) {
+        throw new GradleException("Unknown ffmpegAbis entry: '${value}'")
+    }
+    return abi
+}.unique()
