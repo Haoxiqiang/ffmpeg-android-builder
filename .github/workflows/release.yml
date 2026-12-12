@@ -36,26 +36,89 @@ jobs:
           sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;$NDK_VERSION"
       - name: Build verified SDK archives
         run: |
-          ./tests/shell/build.sh
-          ./tests/elf/run.sh
+          python3 -B -m unittest discover -s tests/acceptance
+          python3 tools/verify/run.py run --suite static
           ./android/gradlew -p android -PffmpegSdkVersion="$SDK_VERSION" \
             -PffmpegNdkHome="$ANDROID_HOME/ndk/$NDK_VERSION" -PffmpegAbis="$ABIS" \
             -PffmpegProfile=default prepareSdkRelease
-          python3 tests/api/check.py
+          python3 tools/verify/run.py run --case package.api
       - name: Consume the exported Maven repository
         run: |
           repo="$RUNNER_TEMP/maven"
           unzip -q "android/build/releases/$SDK_VERSION/maven-$SDK_VERSION.zip" -d "$repo"
           ./android/gradlew -p tests/media3-consumer -PffmpegSdkVersion="$SDK_VERSION" \
             -PffmpegRepo="$repo" -Papi=21 -Pabis="$ABIS" verifyPlaybackApk
+          ./android/gradlew -p android -PffmpegSdkVersion="$SDK_VERSION" \
+            -PffmpegCandidateRepo="$repo" -PffmpegProfile=default -PffmpegAbis="$ABIS" \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Exercise the exported SDK on an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: python3 tools/verify/run.py run --case device.regression --device-api 35 --device-abi x86_64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-emulator
+          path: stats/verification/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-inputs
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/**/*.apk
+            output/android/*/manifest.json
+            output/android/*/libffmpeg.so
       - uses: actions/upload-artifact@v4
         with:
           name: sdk-release
           path: android/build/releases/${{ env.SDK_VERSION }}/
           if-no-files-found: error
 
-  publish:
+  device:
     needs: package
+    runs-on: [self-hosted, ffmpeg-release-device]
+    timeout-minutes: 300
+    concurrency: ffmpeg-release-device
+    outputs:
+      checksum: ${{ steps.verify.outputs.checksum }}
+    env:
+      FFMPEG_RELEASE_SERIAL: ${{ secrets.FFMPEG_RELEASE_SERIAL }}
+      FFMPEG_RELEASE_REPO: ${{ github.workspace }}/build/release-repo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-inputs
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-release
+          path: android/build/releases/candidate
+      - name: Verify and exercise the same candidate on designated hardware
+        id: verify
+        run: |
+          set -eu
+          export FFMPEG_RELEASE_DIR="$PWD/android/build/releases/${GITHUB_REF_NAME#v}"
+          mv android/build/releases/candidate "$FFMPEG_RELEASE_DIR"
+          unzip -q "$FFMPEG_RELEASE_DIR/maven-${GITHUB_REF_NAME#v}.zip" -d "$FFMPEG_RELEASE_REPO"
+          python3 tools/verify/run.py run --suite release --serial "$FFMPEG_RELEASE_SERIAL"
+          python3 -c 'import hashlib,os,pathlib; print("checksum=" + hashlib.sha256((pathlib.Path(os.environ["FFMPEG_RELEASE_DIR"]) / "SHA256SUMS").read_bytes()).hexdigest())' >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-hardware
+          path: stats/verification/
+          if-no-files-found: error
+
+  publish:
+    needs: device
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -67,8 +130,10 @@ jobs:
       - name: Verify hashes and generate release notes
         working-directory: release
         env:
+          VERIFIED: ${{ needs.device.outputs.checksum }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          echo "$VERIFIED  SHA256SUMS" | sha256sum -c -
           sha256sum -c SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "Android SDK $GITHUB_REF_NAME" ./*

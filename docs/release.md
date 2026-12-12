@@ -51,3 +51,33 @@ A [release workflow](../.github/workflows/release.yml) runs on a pushed
 checks the SDK API and tests the exported Maven ZIP. Only the publishing job
 can write releases. It rechecks SHA-256 and attaches the release files using
 GitHub-generated release notes. The workflow does not publish to Maven Central.
+
+## Hardware gate
+
+The hosted job builds the sample against the exported Maven ZIP using
+`-PffmpegCandidateRepo` and the tagged SDK version. After API 35 emulator
+regression it uploads both APKs, the per-ABI core binaries and their manifests.
+The hardware job downloads those files and the original release archive.
+It verifies the file inventory, Maven contents and native hashes across the
+combined AAR, split AARs, bridge and sample before installing anything.
+
+Provide an isolated runner labeled `ffmpeg-release-device` for trusted release
+tags only. It needs Python 3.9+, Bash, unzip and adb with an authorized ARM64
+device. Set the repository secret `FFMPEG_RELEASE_SERIAL` to its adb serial.
+Use a dedicated test device with a compatible debug signing key or a clean
+sample installation. Review the [JNI baseline](acceptance.md) before tagging.
+Missing hardware or calibration prevents publication.
+
+For a local rehearsal use absolute paths to the versioned release directory
+and its freshly unpacked Maven repository. Keep the matching APKs and native
+outputs in place.
+
+```bash
+export FFMPEG_RELEASE_DIR="$release" FFMPEG_RELEASE_REPO="$repo"
+python3 tools/verify/candidate.py
+python3 tools/verify/run.py run --suite release --serial "$FFMPEG_RELEASE_SERIAL"
+```
+
+The gate requires the four-ABI default profile. The single-ABI example above
+only exercises packaging. The publish job verifies the digest of SHA256SUMS
+from the successful device job before checking each attachment.
