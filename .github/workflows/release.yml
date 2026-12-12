@@ -1,0 +1,74 @@
+name: SDK release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      NDK_VERSION: 29.0.14206865
+      ABIS: x86,x86_64,armeabi-v7a,arm64-v8a
+    steps:
+      - name: Read SDK version from tag
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "SDK_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build meson nasm pkg-config
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;$NDK_VERSION"
+      - name: Build verified SDK archives
+        run: |
+          ./tests/shell/build.sh
+          ./tests/elf/run.sh
+          ./android/gradlew -p android -PffmpegSdkVersion="$SDK_VERSION" \
+            -PffmpegNdkHome="$ANDROID_HOME/ndk/$NDK_VERSION" -PffmpegAbis="$ABIS" \
+            -PffmpegProfile=default prepareSdkRelease
+          python3 tests/api/check.py
+      - name: Consume the exported Maven repository
+        run: |
+          repo="$RUNNER_TEMP/maven"
+          unzip -q "android/build/releases/$SDK_VERSION/maven-$SDK_VERSION.zip" -d "$repo"
+          ./android/gradlew -p tests/media3-consumer -PffmpegSdkVersion="$SDK_VERSION" \
+            -PffmpegRepo="$repo" -Papi=21 -Pabis="$ABIS" verifyPlaybackApk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-release
+          path: android/build/releases/${{ env.SDK_VERSION }}/
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdk-release
+          path: release
+      - name: Verify hashes and generate release notes
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --generate-notes --title "Android SDK $GITHUB_REF_NAME" ./*

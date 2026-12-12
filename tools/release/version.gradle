@@ -1,0 +1,6 @@
+// Shared by the SDK and the independent Maven consumer.
+def sdk = providers.gradleProperty("ffmpegSdkVersion").getOrElse("0.1.0-local")
+if (!(sdk ==~ /[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?/)) {
+    throw new GradleException("Expected -PffmpegSdkVersion=X.Y.Z with an optional qualifier")
+}
+ext.ffmpegSdkVersion = sdk

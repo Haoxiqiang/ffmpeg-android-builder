@@ -8,7 +8,11 @@ pluginManagement {
 dependencyResolutionManagement {
     repositories {
         exclusiveContent {
-            forRepository { maven { url = uri("../../android/ffmpeg/build/repo") } }
+            forRepository {
+                maven {
+                    url = uri(providers.gradleProperty("ffmpegRepo").getOrElse("../../android/ffmpeg/build/repo"))
+                }
+            }
             filter { includeGroup("com.haoxiqiang.ffmpeg") }
         }
         google()

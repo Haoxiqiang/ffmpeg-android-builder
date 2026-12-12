@@ -11,9 +11,11 @@ android {
     }
 }
 
+apply from: "../../tools/release/version.gradle"
+
 // Only the published extension is declared, never a project dependency.
 dependencies {
-    implementation "com.haoxiqiang.ffmpeg:ffmpeg-media3:0.1.0-local"
+    implementation "com.haoxiqiang.ffmpeg:ffmpeg-media3:${ffmpegSdkVersion}"
 }
 
 tasks.register("verifyPlaybackApk") {

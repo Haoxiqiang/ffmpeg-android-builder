@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.haoxiqiang.ffmpeg"
-version = "0.1.0-local"
+version = rootProject.ffmpegSdkVersion
 
 def stagedJni = layout.buildDirectory.dir("generated/ffmpegMedia3")
 android {

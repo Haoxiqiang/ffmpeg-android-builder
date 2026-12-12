@@ -29,3 +29,13 @@ ext.nativeAbis = abiList.split(",", -1).collect { value ->
 }.unique()
 
 ext.media3Version = "1.8.0"
+
+apply from: "../tools/release/version.gradle"
+
+tasks.register("prepareSdkRelease", Exec) {
+    group = "publishing"
+    description = "Verify and bundle both SDK publications with checksums and notices"
+    dependsOn ":ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository"
+    workingDir rootDir.parentFile
+    commandLine "python3", "tools/release/bundle.py", ffmpegSdkVersion, *nativeAbis
+}
