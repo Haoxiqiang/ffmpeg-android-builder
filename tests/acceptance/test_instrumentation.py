@@ -46,6 +46,21 @@ class InstrumentationTests(unittest.TestCase):
             self.assertEqual(self.replay('saf', partial, header)[0], 'FAIL')
         self.assertEqual(self.replay('saf', fields)[0], 'FAIL')
 
+    def test_trace_requires_selected_file_and_clockwise_rotation(self):
+        fields = dict(media3_rendered_frames=900, media3_dropped_frames=0, media3_keyframe_skips=0,
+                      media3_player_cycles=2, media3_seek_count=4, media3_lifecycle_cycles=2,
+                      media3_surface_cycles=2, media3_playback_ms=30000, media3_clock_p95_ms=30,
+                      media3_trace_clip='720p30-rotate90.mp4', media3_rotation=270, summary='PASS')
+
+        def check(**changes):
+            lines = ''.join(f'INSTRUMENTATION_RESULT: {k}={v}\n' for k, v in dict(fields, **changes).items())
+            command = [sys.executable, '-c', f'print({lines!r})', 'playback-quick', 'cpu', '720p30-rotate90']
+            return run._execute('device.playback-trace', command, self.directory / 'logs/trace', None)[0]
+
+        self.assertEqual(check(), 'PASS')
+        self.assertEqual(check(media3_rotation=90), 'FAIL')
+        self.assertEqual(check(media3_trace_clip='720p30.mp4'), 'FAIL')
+
     def test_pixel_gate(self):
         fields = dict(media3_final_pts_ms=19960, media3_clock_p95_ms=25, media3_renderer='gles',
                       saf_checks=13, saf='PASS', saf_stall='PASS', saf_media_store='UNAVAILABLE_API_29')

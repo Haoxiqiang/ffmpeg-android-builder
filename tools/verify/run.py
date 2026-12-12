@@ -119,8 +119,9 @@ def execute(case, command, log, deadline=None):
                 status, reason, metrics = _execute(case, command, log, deadline)
             if status != 'PASS':
                 return status, reason, metrics
-            metrics.update(playback_trace.summarize(playback_trace.read_events(path), command[-1],
-                                                    metrics['media3_rendered_frames']))
+            metrics.update(playback_trace.summarize(playback_trace.read_events(path), command[4],
+                                                    metrics['media3_rendered_frames'],
+                                                    rotated=command[-1] == '720p30-rotate90'))
             return 'PASS', '', metrics
         except ValueError as error:
             return 'FAIL', str(error), {}
@@ -197,6 +198,13 @@ def _execute(case, command, log, deadline, env=None):
                 for field, value in required.items():
                     if re.findall(rf'^INSTRUMENTATION_RESULT: {field}=(.*)$', text, re.M) != [value]:
                         return 'FAIL', f'Missing or invalid {field} for API {api[0]}', metrics
+        if case == 'device.playback-trace' and len(command) == 6:
+            clip = command[-1]
+            # FFmpeg display rotation is counterclockwise. Media3 reports clockwise degrees.
+            rotation = 270 if clip == '720p30-rotate90' else 0
+            names = re.findall(r'^INSTRUMENTATION_RESULT: media3_trace_clip=(.*)$', text, re.M)
+            if names != [clip + '.mp4'] or metrics.get('media3_rotation') != rotation:
+                return 'FAIL', 'Unexpected trace clip or rotation', metrics
         if case.startswith('device.benchmark'):
             samples = {}
             for name, values in re.findall(r'^INSTRUMENTATION_RESULT: (\w+_samples_\w+)=(.+)$', text, re.M):
@@ -242,6 +250,8 @@ def perform(case, opts, data, folder, force, deadline=None):
         if deadline is not None and time.monotonic() >= deadline:
             raise Blocked('Daily time budget exhausted')
         key = row['fingerprint'] = fingerprint(snap)
+        if 'trace_clip' in snap:
+            data['environment']['trace_clip_sha256'] = snap['trace_clip']['sha256']
         if 'device' in snap:
             target = data['environment'].setdefault('device', snap['device'])
             if target != snap['device']:
@@ -416,6 +426,7 @@ def main():
         group.add_argument('--case', action='append', choices=sorted(CASES))
         sub.add_argument('--profile', default='default', choices=['default','cloak-remux','cloak-remux-min'])
         sub.add_argument('--renderer', choices=['cpu', 'gles'], default='cpu')
+        sub.add_argument('--trace-clip', choices=['720p30', '720p30-rotate90'])
         sub.add_argument('--abi')
         sub.add_argument('--api', type=int, choices=range(21, 37))
         sub.add_argument('--device-api', type=int)
@@ -443,6 +454,10 @@ def main():
         opts = dict(case=list(dict.fromkeys(args.case or [])), suite=args.suite or ('custom' if args.case else 'static'),
                     renderer=args.renderer, profile=args.profile, abi=abis, api=args.api or (21 if default else 26),
                     device_abi=args.device_abi, device_api=args.device_api)
+        if args.trace_clip:
+            if args.suite != 'trace' and 'device.playback-trace' not in opts['case']:
+                parser.error('--trace-clip requires --suite trace or --case device.playback-trace')
+            opts['trace_clip'] = args.trace_clip
     return run(opts, args.action == 'plan', args.force)
 
 

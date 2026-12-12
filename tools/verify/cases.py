@@ -271,7 +271,8 @@ def inputs(case, opts):
                 entry = ('res/raw/' if '/res/raw/' in path else 'assets/') + Path(path).name
                 if sha(path) != expected or hashlib.sha256(apk.read(entry)).hexdigest() != expected:
                     raise Blocked(f'Fixture mismatch: {path}')
-        if case == 'device.playback-matrix':
+        trace_clip = opts.get('trace_clip') if case == 'device.playback-trace' else None
+        if case == 'device.playback-matrix' or trace_clip:
             with zipfile.ZipFile(APKS[1]) as apk:
                 manifest = json.loads(apk.read('assets/manifest.json'))
                 if manifest['schema'] != 1 or not manifest['clips']:
@@ -284,7 +285,13 @@ def inputs(case, opts):
                     ids.add(name)
                     if hashlib.sha256(apk.read('assets/' + clip['file'])).hexdigest() != clip['sha256']:
                         raise Blocked(f'Playback clip mismatch: {name}')
-                data['matrix'] = manifest
+                if trace_clip:
+                    selected = next((c for c in manifest['clips'] if c['id'] == trace_clip), None)
+                    if not selected or selected.get('rotation') != (90 if trace_clip.endswith('-rotate90') else 0):
+                        raise Blocked('Missing or incorrect trace clip: ' + trace_clip)
+                    data['trace_clip'] = selected
+                else:
+                    data['matrix'] = manifest
         data['fixtures'] = fixtures
         files.extend(APKS)
         cmd = ['./tools/verify/device.sh', info['api'], abi]
@@ -308,6 +315,8 @@ def inputs(case, opts):
             if case == 'device.regression':
                 cmd.append('regression')
             cmd.append(opts.get('renderer', 'cpu'))
+            if trace_clip:
+                cmd.append(trace_clip)
     else:
         raise Blocked(f'Unknown case {case}')
     files.extend(x for x in cmd if x.endswith(('.sh', '.py', 'gradlew')))

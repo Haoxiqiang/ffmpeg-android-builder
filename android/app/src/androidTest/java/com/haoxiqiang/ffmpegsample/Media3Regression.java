@@ -175,11 +175,7 @@ final class Media3Regression implements AnalyticsListener {
         return values.get((values.size() * 95 - 1) / 100);
     }
 
-    void soak(Bundle result) throws Exception {
-        soak(result, false);
-    }
-
-    void soak(Bundle result, boolean quick) throws Exception {
+    void soak(Bundle result, boolean quick, File traceClip) throws Exception {
         launch();
         try {
             main(() -> {
@@ -216,6 +212,12 @@ final class Media3Regression implements AnalyticsListener {
                 if (i % 50 == 0) instrumentation.sendStatus(1, new Bundle(result));
             }
             result.putLong("media3_seek_p95_ms", p95(seeks));
+            // Keep the random seeks on the 20 s sample. Matrix clips last only 4 s.
+            if (traceClip != null) {
+                startClip(result, Uri.fromFile(traceClip));
+                result.putString("media3_trace_clip", traceClip.getName());
+                result.putInt("media3_rotation", main(() -> screen.getPlayer().getVideoFormat().rotationDegrees));
+            }
             playContinuously(result, quick ? 30000 : 7200000);
             result.putString("media3_soak", "PASS");
         } finally {
@@ -292,7 +294,7 @@ final class Media3Regression implements AnalyticsListener {
         long position = main(() -> screen.getPlayer().getCurrentPosition());
         long nextReport = 30000, nextSample = 0;
         long cpuStart = android.os.Process.getElapsedCpuTime();
-        int lastFd = -1, growing = 0;
+        int lastFd = -1, growing = 0, boundarySamples = 0;
         ArrayList<Long> offsets = new ArrayList<>();
         while (played < durationMs || SystemClock.elapsedRealtime() - start < durationMs) {
             SystemClock.sleep(250);
@@ -309,7 +311,7 @@ final class Media3Regression implements AnalyticsListener {
             long now = SystemClock.elapsedRealtime();
             check(now - videoAt < 5000 && now - clockAt < 5000, "Playback stalled at " + played);
             long delta = sample[1] - position;
-            if (delta < 0 && position > sample[2] - 5000 && sample[1] < 5000) delta += sample[2];
+            if (delta < -sample[2] / 2) delta += sample[2];
             if (delta > 0) {
                 clockAt = now;
                 played += delta;
@@ -318,7 +320,18 @@ final class Media3Regression implements AnalyticsListener {
             if (sample[0] != previousPts) {
                 videoAt = now;
                 previousPts = sample[0];
-                offsets.add(Math.abs(sample[0] - sample[1]));
+                // When Media3 queues the next period, pending frames can be timestamped
+                // relative to its start. Only translate negative PTS near the current tail.
+                long pts = sample[0];
+                long duration = sample[2];
+                if (pts < 0 && pts >= -duration / 2 && sample[1] >= duration / 2) {
+                    if (boundarySamples++ == 0) {
+                        result.putLong("media3_boundary_pts_ms", pts);
+                        result.putLong("media3_boundary_position_ms", sample[1]);
+                    }
+                    pts += duration;
+                }
+                offsets.add(Math.abs(pts - sample[1]));
             }
             if (now - start >= nextSample) {
                 String[] files = new File("/proc/self/fd").list();
@@ -352,6 +365,7 @@ final class Media3Regression implements AnalyticsListener {
             }
         }
         check(offsets.size() >= durationMs / 1000, "Insufficient video frames");
+        result.putInt("media3_boundary_samples", boundarySamples);
         long drift = p95(offsets);
         result.putLong("media3_clock_p95_ms", drift);
         check(drift <= 100, "Video/clock drift " + drift + "ms");

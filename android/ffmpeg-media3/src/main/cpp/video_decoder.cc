@@ -1,4 +1,5 @@
 #include <android/native_window_jni.h>
+#include <dlfcn.h>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
@@ -16,6 +17,16 @@ extern "C" {
 #define VIDEO_JNI(name) Java_com_haoxiqiang_ffmpeg_media3_FfmpegVideoDecoder_##name
 
 namespace {
+
+// ATrace is available from API 23. Keep the bridge loadable on API 21 and 22.
+struct WindowTrace {
+  using Enabled = bool (*)();
+  using Begin = void (*)(const char*);
+  using End = void (*)();
+  Enabled enabled = reinterpret_cast<Enabled>(dlsym(RTLD_DEFAULT, "ATrace_isEnabled"));
+  Begin begin = reinterpret_cast<Begin>(dlsym(RTLD_DEFAULT, "ATrace_beginSection"));
+  End end = reinterpret_cast<End>(dlsym(RTLD_DEFAULT, "ATrace_endSection"));
+};
 
 // Only the decoding worker accesses this state. The render thread receives independent frame data.
 struct Decoder {
@@ -176,17 +187,27 @@ extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeRender)(
     status = ANativeWindow_setBuffersGeometry(window, width, height, WINDOW_FORMAT_RGBA_8888);
   }
   ANativeWindow_Buffer buffer{};
-  if (status == 0) status = ANativeWindow_lock(window, &buffer, nullptr);
+  static const WindowTrace trace;
+  const bool tracing = trace.enabled && trace.begin && trace.end && trace.enabled();
+  if (status == 0) {
+    if (tracing) trace.begin("ffmpeg.lockWindow");
+    status = ANativeWindow_lock(window, &buffer, nullptr);
+    if (tracing) trace.end();
+  }
   if (status == 0) {
     if (buffer.width == width && buffer.height == height && buffer.stride >= width &&
         buffer.format == WINDOW_FORMAT_RGBA_8888 && buffer.bits &&
         static_cast<size_t>(buffer.stride) <= SIZE_MAX / 4 / height) {
+      if (tracing) trace.begin(rotation == 0 ? "ffmpeg.copyRGBA" : "ffmpeg.rotateRGBA");
       rgba::copy(pixels, static_cast<uint8_t*>(buffer.bits), static_cast<size_t>(buffer.stride) * 4,
                  width, height, rotation);
+      if (tracing) trace.end();
     } else {
       status = -EINVAL;
     }
+    if (tracing) trace.begin("ffmpeg.unlockAndPost");
     int posted = ANativeWindow_unlockAndPost(window);
+    if (tracing) trace.end();
     if (status == 0) status = posted;
   }
   ANativeWindow_release(window);

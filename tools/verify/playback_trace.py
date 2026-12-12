@@ -88,17 +88,21 @@ def slices(events, pids):
     return spans
 
 
-def summarize(spans, renderer, rendered):
+def summarize(spans, renderer, rendered, rotated=False):
     windows = [s for s in spans if s[1] == WINDOW]
     if len(windows) != 1 or windows[0][3] - windows[0][2] < 30_000_000_000:
         raise ValueError('Expected one complete 30 s playback window')
     pid, _, begin, end = windows[0]
     stages = STAGES[renderer]
     other = STAGES['gles' if renderer == 'cpu' else 'cpu']
-    samples = {name: [] for name in (*COMMON, *stages, 'waitForBuffer')}
+    copy = 'rotateRGBA' if rotated else 'copyRGBA'
+    window_stages = ('lockWindow', copy, 'unlockAndPost') if renderer == 'cpu' else ()
+    samples = {name: [] for name in (*COMMON, *stages, *window_stages, 'waitForBuffer')}
     for owner, name, start, stop in spans:
         if owner != pid or not begin <= start <= stop <= end:
             continue
+        if name in ('lockWindow', 'copyRGBA', 'rotateRGBA', 'unlockAndPost') and name not in window_stages:
+            raise ValueError('Unexpected window copy path')
         if name in other:
             raise ValueError('Mixed renderer paths')
         if name in samples:
@@ -110,6 +114,9 @@ def summarize(spans, renderer, rendered):
         raise ValueError('Trace presentation count disagrees with Media3')
     if any(len(samples[name]) < rendered - 2 for name in (*COMMON, stages[0])):
         raise ValueError('Too few decoder or conversion samples for the 30 fps fixture')
+    for name in window_stages:
+        if not samples[name] or abs(len(samples[name]) - rendered) > 2:
+            raise ValueError('Window stage count disagrees with Media3: ' + name)
     metrics = {'window_ms': (end - begin) / 1e6}
     for name, values in samples.items():
         ordered = sorted(values)

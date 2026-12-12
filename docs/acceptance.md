@@ -167,6 +167,24 @@ done
 `receive` 包含需要更多输入和流结束的调用。没有等待空闲缓冲区时，该项次数为 0，
 耗时留空。提交时间包括排队和阻塞，无法推导 GPU 完成时间或屏幕显示延迟。
 
+要区分窗口等待和像素复制，先按[扩展播放样本](#扩展播放样本)打包两条 720p30 样片，
+然后在同一台设备上依次运行。每轮都会重新录制。
+
+```bash
+for clip in 720p30 720p30-rotate90; do
+  build/trace-tools/bin/python tools/verify/run.py run --suite trace \
+    --renderer cpu --trace-clip "$clip" --serial "$ANDROID_SERIAL"
+done
+```
+
+四次随机跳转仍使用原来的 20 秒视频。完成跳转后，播放器切换到指定的 4 秒样片，
+循环播放并预热 2 秒，再采集 30 秒。验收会核对 APK 内的样片摘要、实际文件名和旋转角。
+FFmpeg 标注的逆时针 90° 对应 Media3 的顺时针 270°。
+
+CPU 的 `postRGBA` 包含 `lockWindow`、`copyRGBA` 或 `rotateRGBA`、`unlockAndPost`。
+各段调用数均应与渲染帧数相差不超过 2。切换到下一循环时，片尾帧可能相对下一段起点
+标记为负值。报告用 `media3_boundary_samples` 记录换算次数，另存首个原始时间戳和播放位置。
+
 ## CPU 播放时文件描述符持续增长
 
 使用同一台设备和同一套 APK 做对照。测试用的空 Activity 只在 debug 版本注册。

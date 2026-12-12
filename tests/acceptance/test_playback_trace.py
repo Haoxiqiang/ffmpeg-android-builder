@@ -10,9 +10,23 @@ import playback_trace as trace
 class PlaybackTraceTests(unittest.TestCase):
     def spans(self, renderer='cpu'):
         spans = [(10, trace.WINDOW, 100, 30_000_000_100)]
-        for name in (*trace.COMMON, *trace.STAGES[renderer]):
+        window = ('lockWindow', 'copyRGBA', 'unlockAndPost') if renderer == 'cpu' else ()
+        for name in (*trace.COMMON, *trace.STAGES[renderer], *window):
             spans.extend((10, name, 100, 100 + i * 1000000) for i in range(1, 21))
         return spans
+
+    def test_window_sections_match_clip_and_renderer(self):
+        rotated = [(pid, 'rotateRGBA' if name == 'copyRGBA' else name, start, end)
+                   for pid, name, start, end in self.spans()]
+        self.assertEqual(trace.summarize(rotated, 'cpu', 20, rotated=True)['rotateRGBA_count'], 20)
+        with self.assertRaises(ValueError):
+            trace.summarize(rotated, 'cpu', 20)
+        with self.assertRaises(ValueError):
+            trace.summarize(self.spans(), 'cpu', 20, rotated=True)
+        with self.assertRaises(ValueError):
+            trace.summarize(rotated[:-3], 'cpu', 20, rotated=True)
+        with self.assertRaises(ValueError):
+            trace.summarize(self.spans('gles') + rotated[-1:], 'gles', 20)
 
     def test_nearest_rank_and_window(self):
         for renderer in ('cpu', 'gles'):

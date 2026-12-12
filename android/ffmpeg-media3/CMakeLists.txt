@@ -12,4 +12,4 @@ add_library(ffmpeg_media3 SHARED
     src/main/cpp/video_decoder.cc)
 target_compile_features(ffmpeg_media3 PRIVATE cxx_std_17)
 target_link_options(ffmpeg_media3 PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
-target_link_libraries(ffmpeg_media3 PRIVATE ffmpeg android log)
+target_link_libraries(ffmpeg_media3 PRIVATE ffmpeg android log dl)

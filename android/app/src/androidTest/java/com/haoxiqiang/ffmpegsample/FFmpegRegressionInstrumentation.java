@@ -24,7 +24,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     private static final int RESULT_FAILED = 1;
 
     private boolean benchmark, useGl;
-    private String suite, pickerFolder;
+    private String suite, pickerFolder, traceClip;
 
     @Override
     public void onCreate(Bundle arguments) {
@@ -32,6 +32,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         benchmark = arguments != null && "true".equals(arguments.getString("benchmark"));
         useGl = arguments != null && "gles".equals(arguments.getString("renderer"));
         suite = arguments == null ? null : arguments.getString("suite");
+        traceClip = arguments == null ? null : arguments.getString("traceClip");
         pickerFolder = arguments == null ? null : arguments.getString("folder");
         start();
     }
@@ -114,7 +115,15 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                 } else if (jni) {
                     new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a")).run(result, "jni-quick".equals(suite));
                 } else {
-                    new Media3Regression(this, useGl).soak(result, "playback-quick".equals(suite));
+                    File clip = null;
+                    if (traceClip != null && !"sample".equals(traceClip)) {
+                        if (!"playback-quick".equals(suite)
+                                || !("720p30".equals(traceClip) || "720p30-rotate90".equals(traceClip))) {
+                            throw new IOException("Invalid trace clip");
+                        }
+                        clip = copyAsset(traceClip + ".mp4");
+                    }
+                    new Media3Regression(this, useGl).soak(result, "playback-quick".equals(suite), clip);
                 }
                 reportPeakMemory(result);
                 result.putString("summary", "PASS");

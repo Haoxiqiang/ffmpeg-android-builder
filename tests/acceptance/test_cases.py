@@ -106,6 +106,31 @@ class DeviceCases(unittest.TestCase):
     def snapshot(self, **changes):
         return cases.inputs('device.regression', dict(self.opts, **changes))
 
+    def test_trace_clip_identity(self):
+        name = '720p30-rotate90'
+        opts = dict(self.opts, trace_clip=name)
+        clip = dict(id=name, file=name + '.mp4', duration_ms=4000, rotation=90,
+                    sha256=cases.hashlib.sha256(b'clip').hexdigest())
+        write('tools/verify/playback_trace.py', b'trace')
+
+        def snapshot(content=b'clip', **edits):
+            self.package()
+            with ZipFile(cases.APKS[1], 'a') as apk:
+                apk.writestr('assets/manifest.json', json.dumps(dict(schema=1, clips=[dict(clip, **edits)])))
+                apk.writestr('assets/' + clip['file'], content)
+            return cases.inputs('device.playback-trace', opts)
+
+        with self.assertRaisesRegex(cases.Blocked, 'clip mismatch'):
+            snapshot(b'edited')
+        with self.assertRaisesRegex(cases.Blocked, 'incorrect trace clip'):
+            snapshot(rotation=0)
+        with patch.dict(sys.modules, {'perfetto.protos.perfetto.trace.perfetto_trace_pb2': unittest.mock.Mock()}), \
+                patch('importlib.metadata.version', return_value='test'):
+            snap = snapshot()
+        self.assertEqual(snap['trace_clip'], clip)
+        self.assertEqual(snap['command'][-3:], ['playback-quick', 'cpu', name])
+        self.assertIn('device.playback-trace', cases.FRESH)
+
     def test_private_workload_requires_matching_profile_flags(self):
         import profile_analysis
         write('tools/verify/profile_analysis.py', b'analysis')
