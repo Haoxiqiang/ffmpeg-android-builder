@@ -30,6 +30,22 @@ This project is based on
 It preserves the upstream source download and Android toolchain setup while
 adding static builds, CMake aggregation, JNI, a Java sample, and an AAR module.
 
+## SDK build and verification
+
+Use Python 3 and shasum in addition to the tools below. The legacy CMake
+script forwards to `./build.sh --target=android`. The shell defaults to API 21
+and all four ABIs. Direct Gradle builds default to cloak-remux and API 26.
+The Java wrapper and JNI library must be upgraded together.
+
+```bash
+./build.sh --dry-run --profile=cloak-remux-min
+./build.sh --target=aar --profile=cloak-remux-min -abis=arm64-v8a
+./tests/shell/build.sh
+./tests/elf/run.sh
+```
+
+[Build and cache](docs/build-flow.md) · [AAR, Maven and device tests](android/README.md)
+
 ## Quick Start
 
 Install the Android SDK, Android NDK, and the common build tools, including
@@ -46,7 +62,7 @@ export ANDROID_NDK_HOME=/absolute/path/to/android/ndk
 Use the unified CMake build entry point:
 
 ```bash
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64
+./build.sh -abis=arm64-v8a,x86_64
 ```
 
 The generated files are:
@@ -63,16 +79,16 @@ When `-abis` is omitted, the build targets `x86`, `x86_64`, `armeabi-v7a`, and
 
 ```bash
 # Select the Android API level
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a -android=24
+./build.sh -abis=arm64-v8a -android=24
 
 # Enable an external library; it is also aggregated into libffmpeg.so
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+./build.sh -abis=arm64-v8a --enable-libopus
 
 # Build all supported non-GPL external libraries
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a -all-free
+./build.sh -abis=arm64-v8a -all-free
 
 # Select an FFmpeg version
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --source-tar=8.1.2
+./build.sh -abis=arm64-v8a --source-tar=8.1.2
 ```
 
 Supported external libraries:
@@ -89,8 +105,10 @@ distributing the output.
 
 ## Android Integration
 
-Copy the required ABI directories from `output/android/` into the application's
-`jniLibs` directory:
+Open **Media3 FFmpeg Player** in the Android sample for H.264 and AAC-LC software playback, local file selection and decoder comparison. See [Media3 setup and publishing](android/ffmpeg-media3/README.md).
+
+Copy only the selected ABI libraries from `output/android/` into the application's
+`jniLibs` directory. Other ABIs may contain previous builds.
 
 ```text
 app/src/main/jniLibs/
@@ -119,26 +137,37 @@ FFmpeg.Result result = FFmpeg.executeWithOutput(new String[] {
 Command execution is synchronous and should run on a worker thread. Arguments
 passed to `FFmpeg.execute(...)` must not include the `ffmpeg` program name.
 
-`sample-java/` contains a Java-only sample application and an Android Library
+`android/` contains a Java-only sample application and an Android Library
 module. Use it to verify the API or generate an AAR containing the Java wrapper
 and `libffmpeg.so`:
 
 ```bash
-cd sample-java
+cd android
 ./gradlew -PffmpegAbis=arm64-v8a,x86_64 :ffmpeg:assembleRelease
 ```
 
 The AAR is generated at:
 
 ```text
-sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar
+android/ffmpeg/build/outputs/aar/ffmpeg-release.aar
+```
+
+A one-shot Session scopes callbacks and cancellation to one command. Run
+execute() on a worker thread. Native commands are serialized. Output capture
+temporarily redirects process stdout/stderr and retains up to 1 MiB.
+
+```java
+FFmpeg.Session session = FFmpeg.createSession(args);
+session.setProgressCallback((key, value) -> android.util.Log.d(key, value));
+FFmpeg.Result result = session.execute();
 ```
 
 ## Build Entry Points
 
 | Script | Purpose |
 | --- | --- |
-| `ffmpeg-android-maker-cmake.sh` | Recommended entry point; statically builds and aggregates everything into one `libffmpeg.so` |
+| `build.sh` | Main entry point for android (default), aar, static and shared |
+| `ffmpeg-android-maker-cmake.sh` | Alias for `./build.sh --target=android` |
 | `ffmpeg-android-maker-static.sh` | Generates only the FFmpeg and external dependency static libraries |
 | `ffmpeg-android-maker.sh` | Preserved upstream-compatible entry point; generates multiple FFmpeg shared libraries |
 

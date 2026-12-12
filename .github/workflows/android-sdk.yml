@@ -1,0 +1,81 @@
+name: Android SDK
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./tests/elf/run.sh
+      - run: ./tests/shell/build.sh
+
+  android:
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: default
+            abis: x86,x86_64,armeabi-v7a,arm64-v8a
+          - profile: cloak-remux
+            abis: x86_64,armeabi-v7a,arm64-v8a
+          - profile: cloak-remux-min
+            abis: x86_64,armeabi-v7a,arm64-v8a
+    env:
+      NDK_VERSION: 29.0.14206865
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build meson nasm pkg-config
+          sdkmanager "platforms;android-36" "build-tools;35.0.0" "ndk;$NDK_VERSION"
+      - name: Build native SDK and verify universal and split AARs
+        working-directory: android
+        run: |
+          ./gradlew --no-daemon -PffmpegNdkHome="$ANDROID_HOME/ndk/$NDK_VERSION" \
+            -PffmpegAbis="${{ matrix.abis }}" -PffmpegProfile="${{ matrix.profile }}" \
+            :ffmpeg-media3:publishReleasePublicationToLocalReleaseRepository \
+            :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify independent Maven consumption
+        working-directory: android
+        run: |
+          api=26
+          if [[ "${{ matrix.profile }}" == default ]]; then api=21; fi
+          ./gradlew --no-daemon -p ../tests/media3-consumer -Papi=$api \
+            -Pabis="${{ matrix.abis }}" verifyPlaybackApk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdk-${{ matrix.profile }}
+          if-no-files-found: error
+          path: |
+            android/ffmpeg/build/outputs/aar/**/*.aar
+            android/ffmpeg-media3/build/outputs/aar/*.aar
+            android/ffmpeg/build/repo/**
+            output/android/*/manifest.json
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run JNI and media regression suite
+        timeout-minutes: 20
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: ./tools/verify/device.sh

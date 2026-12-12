@@ -5,7 +5,9 @@ selected FFmpeg-supported external libraries for Android.
 
 ## Project Shape
 
-- Main entry point: `ffmpeg-android-maker.sh`
+- Main entry point: `build.sh` (default target android)
+- Configuration: `config/*.sh`
+- Android SDK and sample: `android/`
 - Shared scripts: `scripts/*.sh`
 - Component scripts: `scripts/<component>/download.sh` and `scripts/<component>/build.sh`
 - Generated source cache: `sources/`
@@ -20,19 +22,11 @@ explicitly asks for generated artifacts.
 
 ## Build Flow
 
-`ffmpeg-android-maker.sh` performs these steps:
-
-1. Defines root directories and checks `ANDROID_SDK_HOME` and `ANDROID_NDK_HOME`.
-2. Deletes previous `build/`, `stats/`, and `output/`.
-3. Exports host tools from `scripts/export-host-variables.sh`.
-4. Parses CLI arguments in `scripts/parse-arguments.sh`.
-5. Builds the component list as enabled external libraries plus `ffmpeg`.
-6. Downloads or reuses sources for every component.
-7. For each selected ABI, exports ABI-specific toolchain variables from
-   `scripts/export-build-variables.sh`.
-8. Builds each component in order.
-9. Checks built FFmpeg shared libraries for text relocations.
-10. Copies FFmpeg shared libraries and headers into `output/`.
+The three legacy scripts forward to `build.sh`. Validate CLI options before
+cleaning directories. Reuse per-ABI external, FFmpeg and JNI outputs only
+after checking fingerprints and checksums. Keep the exact source path across
+the FFmpeg and CMake stages. Run tools/verify/elf.sh before publishing
+output/android/<abi>/libffmpeg.so and its manifest. See docs/build-flow.md.
 
 The external library order is the CLI order, except `ffmpeg` is always appended
 last. If a new library depends on another external library, make that ordering
@@ -47,6 +41,7 @@ Required environment variables:
 
 Host tools used by some builds:
 
+- `python3`, `shasum`
 - `cmake`
 - Android NDK `make`
 - `ninja`
@@ -64,26 +59,23 @@ Linux host dependencies.
 Build all default ABIs with vanilla FFmpeg:
 
 ```bash
-./ffmpeg-android-maker.sh
+./build.sh
 ```
 
 Build one ABI:
 
 ```bash
-./ffmpeg-android-maker.sh -abis=arm64-v8a
+./build.sh -abis=arm64-v8a
 ```
 
 Build all supported external libraries:
 
 ```bash
-./ffmpeg-android-maker.sh -all-free -all-gpl -android=24
+./build.sh -all-free -all-gpl -android=24
 ```
 
-CI compiles every ABI independently with:
-
-```bash
-./ffmpeg-android-maker.sh -all-free -all-gpl -android=24 -abis=<abi>
-```
+CI builds default, cloak-remux and cloak-remux-min, verifies universal and
+split AARs and runs device regression tests. See .github/workflows/android-sdk.yml.
 
 ## Git and Fork Workflow
 
@@ -127,18 +119,20 @@ CI compiles every ABI independently with:
 Use focused builds when possible:
 
 ```bash
-./ffmpeg-android-maker.sh -abis=arm64-v8a
+./build.sh -abis=arm64-v8a
 ```
 
 For changes to external library wiring, test the affected library and one ABI:
 
 ```bash
-./ffmpeg-android-maker.sh -abis=arm64-v8a --enable-libopus
+./build.sh -abis=arm64-v8a --enable-libopus
 ```
 
 For release-level confidence, match the CI matrix command for all ABIs.
 
-After a build, confirm:
+Run `./tests/shell/build.sh` and `./tests/elf/run.sh`. Confirm the requested
+ABIs have matching Android libraries and manifests. For the legacy
+`--target=shared` build, confirm:
 
 - `output/lib/<abi>/*.so` exists.
 - `output/include/<abi>/` contains FFmpeg headers.

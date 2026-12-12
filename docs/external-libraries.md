@@ -4,7 +4,7 @@ External libraries are optional. The default build compiles vanilla FFmpeg
 without any external libraries.
 
 Enabled libraries are downloaded first, built as static dependencies into
-`build/external/<abi>`, then linked into FFmpeg by `scripts/ffmpeg/build.sh`.
+`build/external/<abi>`, then used by the configured FFmpeg target.
 
 ## Supported Flags
 
@@ -87,13 +87,12 @@ After every CMake external-library build:
 - Inspect dynamic dependencies and confirm there is no `TEXTREL`, no split
   FFmpeg dependency such as `libavcodec.so`, and no external shared dependency
   such as `libopus.so`.
-- Build and verify the Android library package:
+- Match the previously built profile, API and ABIs when verifying the AAR. For example, for the default ARM64 build use
 
   ```bash
-  cd sample-java
-  JAVA_HOME=/Users/haoxiqiang/Library/Java/JavaVirtualMachines/jbr-17.0.6/Contents/Home \
-  /Users/haoxiqiang/.gradle/wrapper/dists/gradle-8.13-bin/5xuhj0ry160q40clulazy9h7d/gradle-8.13/bin/gradle \
-    --offline :ffmpeg:verifyReleaseAar :ffmpeg:verifyAbiSplitAars
+  cd android
+  ./gradlew -PffmpegPrebuilt=true -PffmpegProfile=default -PffmpegAbis=arm64-v8a \
+    :ffmpeg:verifyReleaseAar :ffmpeg:verifyAbiSplitAars
   ```
 
 ## GPL Release Notes
@@ -116,7 +115,7 @@ Release guidance:
 
 ## Source Versions
 
-Current component versions are defined in each `download.sh`:
+Current component versions are defined in `config/versions.sh`:
 
 | Component | Version or source selector |
 | --- | --- |
@@ -182,7 +181,7 @@ Because component build scripts are sourced, these appended values persist until
 
 ## ABI-Specific Notes
 
-- `ffmpeg`: disables assembler on `x86`; uses NASM on `x86_64`.
+- Static FFmpeg disables assembler unless `--asm=on`. Shared FFmpeg disables assembler on `x86`; uses NASM on `x86_64`.
 - `libmp3lame`: clears `-mtune=native` for `x86` to avoid Apple Silicon host
   compiler issues.
 - `libspeex`: enables SSE on `x86` and `x86_64`.
@@ -203,7 +202,7 @@ Use this checklist when adding a new FFmpeg-supported external library:
 4. Make the build script install into `${INSTALL_DIR}`.
 5. Add the component flag in `scripts/parse-arguments.sh`.
 6. Add the component to either `SUPPORTED_LIBRARIES_FREE` or
-   `SUPPORTED_LIBRARIES_GPL`.
+   `SUPPORTED_LIBRARIES_GPL` in `config/libraries.sh` and pin its version in `config/versions.sh`.
 7. If the license requires it, set `FFMPEG_GPL_ENABLED=true`.
 8. If FFmpeg needs explicit transitive libraries, append to
    `FFMPEG_EXTRA_LD_FLAGS`.

@@ -28,6 +28,21 @@ output/android/<abi>/libffmpeg.so
 开发，保留原项目的下载与 Android 工具链配置，并增加静态构建、CMake 聚合、
 JNI、Java 示例和 AAR 模块。
 
+## SDK 构建和验证
+
+除下列工具外还需要 Python 3 和 shasum。原 CMake 入口转发到
+`./build.sh --target=android`。命令行默认 API 21 和四个 ABI，直接运行
+Gradle 默认使用 cloak-remux 和 API 26。升级时需要同时替换 Java 包装层和 JNI 库。
+
+```bash
+./build.sh --dry-run --profile=cloak-remux-min
+./build.sh --target=aar --profile=cloak-remux-min -abis=arm64-v8a
+./tests/shell/build.sh
+./tests/elf/run.sh
+```
+
+[Build and cache](docs/build-flow.md) · [AAR, Maven and device tests](android/README.md)
+
 ## 快速开始
 
 需要安装 Android SDK、Android NDK 和常用构建工具，包括 `cmake`、`ninja`、
@@ -44,7 +59,7 @@ export ANDROID_NDK_HOME=/absolute/path/to/android/ndk
 推荐使用统一的 CMake 构建入口：
 
 ```bash
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a,x86_64
+./build.sh -abis=arm64-v8a,x86_64
 ```
 
 完成后会得到：
@@ -60,16 +75,16 @@ output/android/x86_64/libffmpeg.so
 
 ```bash
 # 指定 Android API Level
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a -android=24
+./build.sh -abis=arm64-v8a -android=24
 
 # 启用外部库；它们也会被聚合进 libffmpeg.so
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --enable-libopus
+./build.sh -abis=arm64-v8a --enable-libopus
 
 # 构建所有支持的非 GPL 外部库
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a -all-free
+./build.sh -abis=arm64-v8a -all-free
 
 # 指定 FFmpeg 版本
-./ffmpeg-android-maker-cmake.sh -abis=arm64-v8a --source-tar=8.1.2
+./build.sh -abis=arm64-v8a --source-tar=8.1.2
 ```
 
 支持的外部库包括：
@@ -85,7 +100,9 @@ output/android/x86_64/libffmpeg.so
 
 ## Android 集成
 
-可以把 `output/android/` 下需要的 ABI 目录复制到应用的 `jniLibs`：
+在 Android 示例首页打开 **Media3 FFmpeg Player**，可播放内置同步测试片或选择本地 MP4，比较 FFmpeg 与系统解码。独立扩展支持 H.264 和 AAC-LC 双软解，详见 [Media3 接入与发布](android/ffmpeg-media3/README.md)。
+
+只复制本次构建所选 ABI 下的 `libffmpeg.so` 到应用的 `jniLibs`。其他 ABI 可能保留了旧产物。
 
 ```text
 app/src/main/jniLibs/
@@ -112,25 +129,35 @@ FFmpeg.Result result = FFmpeg.executeWithOutput(new String[] {
 命令执行是同步的，应用中应放到工作线程运行。`FFmpeg.execute(...)` 的参数不需要
 包含 `ffmpeg` 程序名。
 
-`sample-java/` 包含纯 Java 示例应用和 Android Library 模块，可用于验证调用或
+`android/` 包含纯 Java 示例应用和 Android Library 模块，可用于验证调用或
 生成包含 Java 包装层与 `libffmpeg.so` 的 AAR：
 
 ```bash
-cd sample-java
+cd android
 ./gradlew -PffmpegAbis=arm64-v8a,x86_64 :ffmpeg:assembleRelease
 ```
 
 AAR 输出位置：
 
 ```text
-sample-java/ffmpeg/build/outputs/aar/ffmpeg-release.aar
+android/ffmpeg/build/outputs/aar/ffmpeg-release.aar
+```
+
+单次 Session 的回调和取消只作用于该任务。在工作线程中执行，Native 命令串行运行。
+输出捕获会临时重定向整个进程的 stdout/stderr，最多保留 1 MiB。
+
+```java
+FFmpeg.Session session = FFmpeg.createSession(args);
+session.setProgressCallback((key, value) -> android.util.Log.d(key, value));
+FFmpeg.Result result = session.execute();
 ```
 
 ## 构建入口
 
 | 脚本 | 用途 |
 | --- | --- |
-| `ffmpeg-android-maker-cmake.sh` | 推荐入口；静态编译后聚合为单个 `libffmpeg.so` |
+| `build.sh` | 统一入口，默认聚合为单个 `libffmpeg.so`，支持 android、aar、static 和 shared |
+| `ffmpeg-android-maker-cmake.sh` | 兼容入口，等价于 `./build.sh --target=android` |
 | `ffmpeg-android-maker-static.sh` | 只生成 FFmpeg 和外部依赖的静态库 |
 | `ffmpeg-android-maker.sh` | 保留的原始兼容入口；生成多个 FFmpeg 动态库 |
 
