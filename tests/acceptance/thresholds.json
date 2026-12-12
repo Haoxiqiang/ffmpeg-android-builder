@@ -1,4 +1,7 @@
 {
+  "device.profile-remux-only": {},
+  "device.profile-audio-transcode": {},
+  "device.profile-player": {"max": {"media3_clock_p95_ms": 100}, "min": {"media3_final_pts_ms": 19960}},
   "device.ktx": {},
   "device.playback-matrix": {"min": {"media3_clips": 1}},
   "device.regression": {"max": {"media3_clock_p95_ms": 100}, "min": {"media3_final_pts_ms": 19960, "saf_checks": 13}},

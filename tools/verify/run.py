@@ -16,7 +16,7 @@ import uuid
 import zipfile
 
 sys.dont_write_bytecode = True
-from cases import ABIS, APKS, CASES, FRESH, ROOT, SUITES, Blocked, expand, inputs, sha
+from cases import ABIS, APKS, CASES, FRESH, PROFILE_CASES, ROOT, SUITES, Blocked, expand, inputs, sha
 from report import write_reports
 import trends
 from compare import compare
@@ -224,9 +224,11 @@ def run(opts, planning=False, force=False):
         (folder / 'logs').mkdir(parents=True)
         save(folder / 'plan.json', opts)
     cases = opts['case'] or list(expand(opts['suite'], opts['profile']))
-    short_cases = set(expand('daily', opts['profile'])) | {'device.ktx', 'device.playback-matrix'}
+    short_cases = set(expand('daily', opts['profile'])) | PROFILE_CASES | {'device.ktx', 'device.playback-matrix'}
     bounded = bool(cases) and set(cases) <= short_cases
-    deadline = time.monotonic() + DAILY_SECONDS if bounded and not planning else None
+    # A subset workload also needs up to 60 s of SDK checks and 240 s of Gradle assembly.
+    budget = 240 if set(cases) <= PROFILE_CASES else DAILY_SECONDS
+    deadline = time.monotonic() + budget if bounded and not planning else None
     build_failed = False
     for case in cases:
         if build_failed:

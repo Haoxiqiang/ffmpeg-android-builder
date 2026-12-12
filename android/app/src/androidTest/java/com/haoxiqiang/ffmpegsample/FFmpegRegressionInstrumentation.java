@@ -38,6 +38,34 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         Bundle result = new Bundle();
+        if ("profile-remux-only".equals(suite) || "profile-audio-transcode".equals(suite)
+                || "profile-player".equals(suite)) {
+            int code = RESULT_OK;
+            try {
+                if ("profile-remux-only".equals(suite)) {
+                    if (runRemuxTest(result, copyAsset("video.mp4"), copyAsset("audio.m4a")) != 0) {
+                        throw new AssertionError(result.getString("remux_video_audio"));
+                    }
+                } else if ("profile-audio-transcode".equals(suite)) {
+                    Context context = getTargetContext();
+                    // transcode checks the AAC track and decodes the entire output.
+                    new ConversionRegression(context, result).transcode(SampleMedia.opusArgs(context, false), null);
+                } else {
+                    result.putString("media3_renderer", useGl ? "gles" : "cpu");
+                    new Media3Regression(this, useGl).run(result);
+                }
+                result.putString("profile_workload", suite);
+                result.putString("summary", "PASS");
+            } catch (Exception | AssertionError | LinkageError error) {
+                android.util.Log.e("Regression", suite + " failed", error);
+                result.putString("summary", "FAIL");
+                result.putString("profile_error", error.toString());
+                code = RESULT_FAILED;
+            }
+            reportPeakMemory(result);
+            finish(code, result);
+            return;
+        }
         boolean jni = "jni-soak".equals(suite) || "jni-quick".equals(suite);
         if (!benchmark && !"benchmark-long".equals(suite) && !jni) {
             result.putString("media3_renderer", useGl ? "gles" : "cpu");
@@ -208,7 +236,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         result.putLong(name + "_median_cpu_ms", cpu[cpu.length / 2]);
     }
 
-    // High-water mark for this process through the conversions, before playback.
+    // High-water mark for this process up to the reporting point.
     private static void reportPeakMemory(Bundle result) {
         try (BufferedReader status = new BufferedReader(new FileReader("/proc/self/status"))) {
             String line;

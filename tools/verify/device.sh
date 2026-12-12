@@ -9,7 +9,7 @@ case "$renderer" in
   *) echo "Unknown renderer: $renderer" >&2; exit 2 ;;
 esac
 case "$suite" in
-  regression|benchmark|benchmark-long|jni-quick|jni-soak|playback-soak|playback-quick|playback-matrix) ;;
+  regression|benchmark|benchmark-long|jni-quick|jni-soak|playback-soak|playback-quick|profile-remux-only|profile-audio-transcode|profile-player|playback-matrix) ;;
   *) echo "Unknown device suite: $suite" >&2; exit 2 ;;
 esac
 if [[ $# == 2 || $# == 3 || $# == 4 ]]; then
@@ -21,7 +21,7 @@ if [[ $# == 2 || $# == 3 || $# == 4 ]]; then
     exit 1
   fi
 elif [[ $# != 0 ]]; then
-  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-quick|jni-soak|playback-soak|playback-quick|playback-matrix [cpu|gles]]]" >&2
+  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-quick|jni-soak|playback-soak|playback-quick|profile-remux-only|profile-audio-transcode|profile-player|playback-matrix [cpu|gles]]]" >&2
   exit 2
 fi
 cd "$(dirname "$0")/../../android/app/build/outputs/apk"
@@ -37,6 +37,10 @@ adb shell am instrument -w -e suite "$suite" -e renderer "$renderer" "$runner" |
 # A zero adb exit code alone does not prove instrumentation completed.
 grep -Eq '^INSTRUMENTATION_RESULT: summary=PASS[[:space:]]*$' "$result"
 case "$suite" in
-  playback-*|regression)
+  profile-*)
+    grep -Eq "^INSTRUMENTATION_RESULT: profile_workload=$suite[[:space:]]*$" "$result" ;;
+esac
+case "$suite" in
+  playback-*|regression|profile-player)
     grep -Eq "^INSTRUMENTATION_RESULT: media3_renderer=$renderer[[:space:]]*$" "$result" ;;
 esac

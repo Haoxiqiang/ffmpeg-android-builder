@@ -102,6 +102,21 @@ class DeviceCases(unittest.TestCase):
     def snapshot(self, **changes):
         return cases.inputs('device.regression', dict(self.opts, **changes))
 
+    def test_private_workload_requires_matching_profile_flags(self):
+        import profile_analysis
+        write('tools/verify/profile_analysis.py', b'analysis')
+        write('config/profiles.sh', (cases.ROOT / 'config/profiles.sh').read_bytes())
+        path = Path('output/android') / self.abi / 'manifest.json'
+        manifest = json.loads(path.read_text())
+        plan = profile_analysis.plans(cases.ROOT)['player']
+        manifest.update(profile=profile_analysis.MIN, profileFlags=plan['base'] + plan['flags'])
+        path.write_text(json.dumps(manifest))
+        opts = dict(self.opts, profile=profile_analysis.MIN, renderer='gles')
+        snap = cases.inputs('device.profile-player', opts)
+        self.assertEqual(snap['command'][-2:], ['profile-player', 'gles'])
+        with self.assertRaises(cases.Blocked):
+            cases.inputs('device.profile-remux-only', opts)
+
     def test_renderer_changes_playback_identity(self):
         self.assertEqual(self.snapshot(), self.snapshot(renderer='cpu'))
         for case in ('device.regression', 'device.playback-quick', 'device.playback-soak'):

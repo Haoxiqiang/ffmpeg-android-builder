@@ -17,6 +17,8 @@ ABIS = ('x86', 'x86_64', 'armeabi-v7a', 'arm64-v8a')
 APKS = ('android/app/build/outputs/apk/debug/app-debug.apk',
         'android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')
 CASES = {item for suite in SUITES.values() for item in suite if not item.startswith('@')}
+PROFILE_CASES = {'device.profile-remux-only', 'device.profile-audio-transcode', 'device.profile-player'}
+CASES.update(PROFILE_CASES)
 FRESH = {'build.sdk', 'release.candidate', 'device.benchmark', 'device.benchmark-long', 'device.jni-soak', 'device.playback-soak'}
 
 
@@ -234,6 +236,15 @@ def inputs(case, opts):
         data['native'] = [native(abi, opts)]
         if opts['suite'] == 'release':
             data['candidate'] = sha(Path(os.environ['FFMPEG_RELEASE_DIR']) / 'SHA256SUMS')
+        if case in PROFILE_CASES:
+            from profile_analysis import plans, MIN
+            variant = case[len('device.profile-'):]
+            plan = plans(ROOT)[variant]
+            path = f'output/android/{abi}/manifest.json'
+            manifest = json.loads(Path(path).read_text())
+            if profile != MIN or manifest['profileFlags'] != plan['base'] + plan['flags']:
+                raise Blocked(f'Expected isolated {variant} library')
+            files.extend([path, 'tools/verify/profile_analysis.py', 'config/profiles.sh'])
         if case == 'device.jni-soak':
             files.append('tools/verify/trends.py')
         with zipfile.ZipFile(APKS[0]) as apk:
@@ -268,7 +279,7 @@ def inputs(case, opts):
             cmd.append('benchmark')
         elif case != 'device.regression':
             cmd.append(case.split('.')[1])
-        if case.startswith('device.playback-') or case == 'device.regression':
+        if case.startswith('device.playback-') or case in ('device.regression', 'device.profile-player'):
             if case == 'device.regression':
                 cmd.append('regression')
             cmd.append(opts.get('renderer', 'cpu'))

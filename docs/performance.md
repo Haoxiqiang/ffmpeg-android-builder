@@ -178,5 +178,26 @@ All four retained the 42 checked JNI, wrapper and bridge symbols, including
 | Audio transcode | 3,375,568 | No video decoding |
 | Player | 3,384,240 | MOV input, AVC and AAC decoders, no muxers |
 
-Only the native builds and component inventories were verified for the three
-subsets. The numbers do not establish end-to-end support for a workload.
+On the API 37 ARM64 emulator, the remux subset combined H.264 and AAC in MP4.
+The audio subset converted Opus to AAC and decoded the M4A output. The player
+subset passed H.264/AAC playback, seeks, end-of-stream and decoder recovery
+with GLES. These checks cover only the listed workloads.
+
+### Test a measured subset on a device
+
+Use the directory printed by `profile_analysis.py run`. Keep an installation
+of the matching unmodified minimum profile for public headers. The tool checks
+that its core hash matches the control build, validates the selected component
+list, and assembles a temporary debug app against the measured library.
+
+```bash
+python3 tools/verify/profile_device.py "$report" remux-only --serial "$ANDROID_SERIAL"
+python3 tools/verify/profile_device.py "$report" audio-transcode --serial "$ANDROID_SERIAL"
+python3 tools/verify/profile_device.py "$report" player --renderer gles --serial "$ANDROID_SERIAL"
+```
+
+Pass `--sdk-root /path/to/build-checkout` if the control SDK is installed
+elsewhere. Each command budgets one minute for the C consumer, four for
+Gradle and four for the device. It leaves the working SDK untouched. Find
+the report in `stats/verification/<id>/`. Repeat the command to reuse a
+matching functional result, or add `--force` to rerun the device check.

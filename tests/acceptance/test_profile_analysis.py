@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/verify'))
 import profile_analysis as analysis
+import profile_device
 
 
 class ProfileAnalysisTests(unittest.TestCase):
@@ -69,6 +70,33 @@ class ProfileAnalysisTests(unittest.TestCase):
         config.write_text(config.read_text().replace('NETWORK 0', 'NETWORK 1'))
         with self.assertRaisesRegex(ValueError, 'NETWORK'):
             analysis.verify_headers(self.root, expected)
+
+    def test_workload_rejects_stale_or_swapped_variant(self):
+        name = 'player'
+        folder = self.root / name
+        folder.mkdir()
+        plan = self.plans[name]
+        binary = folder / 'libffmpeg.so'
+        binary.write_bytes(b'core')
+        info = dict(abi='arm64-v8a', androidApi=26, profile=analysis.MIN, externalLibraries=[],
+                    profileFlags=plan['base'] + plan['flags'], sha256=profile_device.sha(binary),
+                    sizeBytes=4)
+        manifest = folder / 'manifest.json'
+        manifest.write_text(json.dumps(info))
+        report = dict(complete=True, abi='arm64-v8a', api=26, plans=self.plans,
+                      variants={name: dict(size_bytes=4, sha256=info['sha256'], components=['AAC_DECODER'])})
+        with patch.object(profile_device, 'verify_headers', return_value=['AAC_DECODER']):
+            self.assertEqual(profile_device.validate(self.root, name, report), info)
+            for change in [dict(complete=False), dict(abi='x86_64'), dict(api=27)]:
+                with self.assertRaises(ValueError):
+                    profile_device.validate(self.root, name, {**report, **change})
+            binary.write_bytes(b'edit')
+            with self.assertRaises(ValueError):
+                profile_device.validate(self.root, name, report)
+            binary.write_bytes(b'core')
+            manifest.write_text(json.dumps({**info, 'profileFlags': self.plans['remux-only']['flags']}))
+            with self.assertRaises(ValueError):
+                profile_device.validate(self.root, name, report)
 
     def test_manifest_cannot_mask_wrong_binary(self):
         folder = self.root / 'output/android/arm64-v8a'
