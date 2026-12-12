@@ -1,0 +1,99 @@
+package com.haoxiqiang.ffmpeg.media3;
+
+import android.media.MediaCodecInfo.CodecProfileLevel;
+import android.os.Handler;
+import android.util.Pair;
+import android.view.Surface;
+import androidx.media3.common.C;
+import androidx.media3.common.ColorInfo;
+import androidx.media3.common.Format;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.util.CodecSpecificDataUtil;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.decoder.CryptoConfig;
+import androidx.media3.decoder.VideoDecoderOutputBuffer;
+import androidx.media3.exoplayer.RendererCapabilities;
+import androidx.media3.exoplayer.video.DecoderVideoRenderer;
+import androidx.media3.exoplayer.video.VideoRendererEventListener;
+
+/** Software AVC renderer for Media3 Surface outputs. Media3 owns playback timing and drops. */
+@UnstableApi
+public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
+    private FfmpegVideoDecoder active;
+
+    public FfmpegVideoRenderer(long allowedJoiningTimeMs, Handler eventHandler,
+            VideoRendererEventListener eventListener, int maxDroppedFramesToNotify) {
+        super(allowedJoiningTimeMs, eventHandler, eventListener, maxDroppedFramesToNotify);
+    }
+
+    @Override
+    public String getName() {
+        return "FfmpegVideoRenderer";
+    }
+
+    @Override
+    public int supportsFormat(Format format) {
+        if (!MimeTypes.isVideo(format.sampleMimeType)) {
+            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_TYPE);
+        }
+        if (format.drmInitData != null || format.cryptoType != C.CRYPTO_TYPE_NONE) {
+            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_DRM);
+        }
+        if (!MimeTypes.VIDEO_H264.equals(format.sampleMimeType)
+                || hasUnsupportedProfile(format)
+                || ColorInfo.isTransferHdr(format.colorInfo)
+                || (format.colorInfo != null && (format.colorInfo.lumaBitdepth > 8
+                        || format.colorInfo.chromaBitdepth > 8))
+                || !FfmpegLibrary.supportsFormat(MimeTypes.VIDEO_H264)) {
+            return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE);
+        }
+        return RendererCapabilities.create(C.FORMAT_HANDLED, ADAPTIVE_NOT_SUPPORTED,
+                TUNNELING_NOT_SUPPORTED);
+    }
+
+    private static boolean hasUnsupportedProfile(Format format) {
+        Pair<Integer, Integer> profile = CodecSpecificDataUtil.getCodecProfileAndLevel(format);
+        // Some extractors omit profile information. The native decoder also checks decoded depth.
+        return profile != null && (profile.first == CodecProfileLevel.AVCProfileHigh10
+                || profile.first == CodecProfileLevel.AVCProfileHigh422
+                || profile.first == CodecProfileLevel.AVCProfileHigh444);
+    }
+
+    @Override
+    protected FfmpegVideoDecoder createDecoder(Format format, CryptoConfig crypto)
+            throws FfmpegDecoderException {
+        if (crypto != null || !FfmpegLibrary.isAvailable()) {
+            throw new FfmpegDecoderException("FFmpeg AVC requires clear video and a loaded library");
+        }
+        active = new FfmpegVideoDecoder(format);
+        return active;
+    }
+
+    @Override
+    protected void releaseDecoder() {
+        active = null;
+        super.releaseDecoder();
+    }
+
+    @Override
+    protected boolean shouldDropOutputBuffer(long earlyUs, long elapsedRealtimeUs) {
+        // No subsequent picture will replace the last one on a slow Surface.
+        return super.shouldDropOutputBuffer(earlyUs, elapsedRealtimeUs)
+                && (active == null || !active.presentingFinalFrame());
+    }
+
+    @Override
+    protected void setDecoderOutputMode(int outputMode) {
+        // Always produce surface frames, including while a replacement surface is pending.
+    }
+
+    @Override
+    protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer buffer, Surface surface)
+            throws FfmpegDecoderException {
+        try {
+            FfmpegVideoDecoder.render(buffer, surface);
+        } finally {
+            buffer.release();
+        }
+    }
+}

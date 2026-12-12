@@ -1,0 +1,11 @@
+This extension adapts code from the AndroidX Media3 FFmpeg decoder module,
+tag 1.8.0, Copyright (C) 2016 The Android Open Source Project.
+https://github.com/androidx/media/tree/1.8.0/libraries/decoder_ffmpeg/src/main
+
+The Apache License, Version 2.0 is reproduced in LICENSE-AndroidX.txt.
+Adapted files include FfmpegLibrary.java, FfmpegAudioRenderer.java,
+FfmpegAudioDecoder.java, FfmpegDecoderException.java and ffmpeg_jni.cc
+(renamed audio_decoder.cc). Changes include a separate package and library
+loader, narrower codec and output support, and a FFmpeg 8 AAC JNI bridge.
+
+The FFmpeg runtime is supplied by ffmpeg-android and has separate licensing.

@@ -1,0 +1,33 @@
+plugins {
+    id "com.android.application" version "8.9.3"
+}
+
+android {
+    namespace "consumer.test"
+    compileSdk 36
+    defaultConfig {
+        minSdk providers.gradleProperty("api").getOrElse("26").toInteger()
+        targetSdk 36
+    }
+}
+
+// Only the published extension is declared, never a project dependency.
+dependencies {
+    implementation "com.haoxiqiang.ffmpeg:ffmpeg-media3:0.1.0-local"
+}
+
+tasks.register("verifyPlaybackApk") {
+    dependsOn "assembleDebug"
+    doLast {
+        def abis = providers.gradleProperty("abis").getOrElse("arm64-v8a").split(",")
+        def expected = abis.collectMany { abi ->
+            ["libffmpeg.so", "libffmpeg_media3.so"].collect { "lib/$abi/$it".toString() }
+        }.sort()
+        File apk = layout.buildDirectory.file("outputs/apk/debug/consumer-debug.apk").get().asFile
+        new java.util.zip.ZipFile(apk).withCloseable { zip ->
+            def actual = zip.entries().findAll { it.name.endsWith(".so") }.collect { it.name }.sort()
+            if (actual != expected) throw new GradleException("Expected $expected but found $actual")
+            println "Verified transitive SDK libraries: $actual"
+        }
+    }
+}

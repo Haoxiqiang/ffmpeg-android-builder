@@ -1,0 +1,18 @@
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        exclusiveContent {
+            forRepository { maven { url = uri("../../android/ffmpeg/build/repo") } }
+            filter { includeGroup("com.haoxiqiang.ffmpeg") }
+        }
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "consumer"
