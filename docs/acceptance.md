@@ -37,7 +37,12 @@ python3 tools/verify/run.py run --case static.elf --case static.shell --force
 python3 tools/verify/run.py compare "$before" "$after"
 ```
 
-从终端首行取得运行 ID。每个用例结束后，报告写入 `stats/verification/<id>/`。
+从终端首行取得运行 ID。播放期间可在另一终端执行
+`python3 tools/verify/progress.py "$run_id"`，追加 `--series` 输出所有完整采样。
+它只读取归档，不连接设备。长稳用例显示 `UNFINISHED` 表示没有最终判定，
+可能仍在执行，也可能已经中断。恢复前先确认原任务已停止。
+
+每个用例结束后，报告写入 `stats/verification/<id>/`。
 `report.md` 便于阅读，`junit.xml` 供 CI 使用，`results.json` 记录判定和复用来源。
 `manifests/` 保存输入指纹的原始字段，`logs/` 和 `metrics/` 保存输出和采样。
 
