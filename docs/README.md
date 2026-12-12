@@ -4,7 +4,7 @@
 
 | 我要做什么 | 参考文档 |
 | --- | --- |
-| 运行回归、继续中断的任务、检查优化进度 | [验收指南](acceptance.md) · [优化进度](roadmap.md) |
+| 运行回归、继续中断的任务、检查优化进度 | [验收指南](acceptance.md) · [优化 TODO](roadmap.md#todo) · [测量记录](roadmap.md#jni-校准进度) |
 | 选择 ABI、控制并行度、清理缓存或排查重编译 | [构建与缓存](build-flow.md) |
 | 添加编解码库、更新版本或检查源码摘要 | [外部库](external-libraries.md) |
 | 生成分 ABI 的 AAR、发布到本地 Maven、运行设备测试 | [Android SDK 和示例](../android/README.md) |
