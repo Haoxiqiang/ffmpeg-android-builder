@@ -12,6 +12,7 @@ import androidx.media3.common.util.CodecSpecificDataUtil;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.decoder.CryptoConfig;
 import androidx.media3.decoder.VideoDecoderOutputBuffer;
+import androidx.media3.exoplayer.ExoPlaybackException;
 import androidx.media3.exoplayer.RendererCapabilities;
 import androidx.media3.exoplayer.video.DecoderVideoRenderer;
 import androidx.media3.exoplayer.video.VideoRendererEventListener;
@@ -20,10 +21,17 @@ import androidx.media3.exoplayer.video.VideoRendererEventListener;
 @UnstableApi
 public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
     private FfmpegVideoDecoder active;
+    private final YuvSurface yuv;
 
     public FfmpegVideoRenderer(long allowedJoiningTimeMs, Handler eventHandler,
             VideoRendererEventListener eventListener, int maxDroppedFramesToNotify) {
+        this(allowedJoiningTimeMs, eventHandler, eventListener, maxDroppedFramesToNotify, false);
+    }
+
+    FfmpegVideoRenderer(long allowedJoiningTimeMs, Handler eventHandler,
+            VideoRendererEventListener eventListener, int maxDroppedFramesToNotify, boolean useGl) {
         super(allowedJoiningTimeMs, eventHandler, eventListener, maxDroppedFramesToNotify);
+        yuv = useGl ? new YuvSurface() : null;
     }
 
     @Override
@@ -65,14 +73,25 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
         if (crypto != null || !FfmpegLibrary.isAvailable()) {
             throw new FfmpegDecoderException("FFmpeg AVC requires clear video and a loaded library");
         }
-        active = new FfmpegVideoDecoder(format);
+        active = new FfmpegVideoDecoder(format, yuv != null);
         return active;
+    }
+
+    @Override
+    public void handleMessage(int type, Object message) throws ExoPlaybackException {
+        // SurfaceView may reuse the Java Surface after destroying its native window.
+        if (type == MSG_SET_VIDEO_OUTPUT && yuv != null) yuv.release();
+        super.handleMessage(type, message);
     }
 
     @Override
     protected void releaseDecoder() {
         active = null;
-        super.releaseDecoder();
+        try {
+            super.releaseDecoder();
+        } finally {
+            if (yuv != null) yuv.release();
+        }
     }
 
     @Override
@@ -91,7 +110,15 @@ public final class FfmpegVideoRenderer extends DecoderVideoRenderer {
     protected void renderOutputBufferToSurface(VideoDecoderOutputBuffer buffer, Surface surface)
             throws FfmpegDecoderException {
         try {
-            FfmpegVideoDecoder.render(buffer, surface);
+            if (yuv == null) {
+                FfmpegVideoDecoder.render(buffer, surface);
+            } else if (surface.isValid()) {
+                int rotation = buffer.format.rotationDegrees;
+                boolean transpose = rotation == 90 || rotation == 270;
+                yuv.draw(surface, buffer.data, transpose ? buffer.height : buffer.width,
+                        transpose ? buffer.width : buffer.height, rotation,
+                        (int) (buffer.decoderPrivate >> 1), (buffer.decoderPrivate & 1) != 0);
+            }
         } finally {
             buffer.release();
         }

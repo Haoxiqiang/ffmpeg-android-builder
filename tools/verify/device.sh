@@ -3,11 +3,16 @@
 set -euo pipefail
 verify_dir=$(cd "$(dirname "$0")" && pwd)
 suite=${3:-regression}
+renderer=${4:-cpu}
+case "$renderer" in
+  cpu|gles) ;;
+  *) echo "Unknown renderer: $renderer" >&2; exit 2 ;;
+esac
 case "$suite" in
   regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix) ;;
   *) echo "Unknown device suite: $suite" >&2; exit 2 ;;
 esac
-if [[ $# == 2 || $# == 3 ]]; then
+if [[ $# == 2 || $# == 3 || $# == 4 ]]; then
   api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
   abi=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
   echo "Testing Android API $api ($abi)"
@@ -16,7 +21,7 @@ if [[ $# == 2 || $# == 3 ]]; then
     exit 1
   fi
 elif [[ $# != 0 ]]; then
-  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix]]" >&2
+  echo "Usage: $0 [EXPECTED_API EXPECTED_ABI [regression|benchmark|benchmark-long|jni-soak|playback-soak|playback-quick|playback-matrix [cpu|gles]]]" >&2
   exit 2
 fi
 cd "$(dirname "$0")/../../android/app/build/outputs/apk"
@@ -28,6 +33,10 @@ fi
 runner=com.haoxiqiang.ffmpegsample.test/com.haoxiqiang.ffmpegsample.FFmpegRegressionInstrumentation
 result=$(mktemp)
 trap 'rm -f "$result"' EXIT
-adb shell am instrument -w -e suite "$suite" "$runner" | tee "$result"
+adb shell am instrument -w -e suite "$suite" -e renderer "$renderer" "$runner" | tee "$result"
 # A zero adb exit code alone does not prove instrumentation completed.
 grep -Eq '^INSTRUMENTATION_RESULT: summary=PASS[[:space:]]*$' "$result"
+case "$suite" in
+  playback-*|regression)
+    grep -Eq "^INSTRUMENTATION_RESULT: media3_renderer=$renderer[[:space:]]*$" "$result" ;;
+esac

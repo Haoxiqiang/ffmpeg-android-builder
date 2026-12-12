@@ -281,6 +281,7 @@ def main():
         group.add_argument('--suite', choices=SUITES)
         group.add_argument('--case', action='append', choices=sorted(CASES))
         sub.add_argument('--profile', default='default', choices=['default','cloak-remux','cloak-remux-min'])
+        sub.add_argument('--renderer', choices=['cpu', 'gles'], default='cpu')
         sub.add_argument('--abi')
         sub.add_argument('--api', type=int, choices=range(21, 37))
         sub.add_argument('--device-api', type=int)
@@ -306,7 +307,7 @@ def main():
         if not set(abis).issubset(ABIS) or len(set(abis)) != len(abis):
             parser.error('Expected unique comma-separated Android ABIs')
         opts = dict(case=list(dict.fromkeys(args.case or [])), suite=args.suite or ('custom' if args.case else 'static'),
-                    profile=args.profile, abi=abis, api=args.api or (21 if default else 26),
+                    renderer=args.renderer, profile=args.profile, abi=abis, api=args.api or (21 if default else 26),
                     device_abi=args.device_abi, device_api=args.device_api)
     return run(opts, args.action == 'plan', args.force)
 

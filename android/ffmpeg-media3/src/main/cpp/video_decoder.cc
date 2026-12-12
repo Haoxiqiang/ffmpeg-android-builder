@@ -5,6 +5,7 @@
 
 extern "C" {
 #include <libavcodec/avcodec.h>
+#include <libavutil/imgutils.h>
 #include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
@@ -14,7 +15,7 @@ extern "C" {
 
 namespace {
 
-// Only the decoding worker accesses this state. The render thread receives independent RGBA data.
+// Only the decoding worker accesses this state. The render thread receives independent frame data.
 struct Decoder {
   AVCodecContext* codec;
   AVPacket* packet;
@@ -139,9 +140,28 @@ extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeReceive)(
       rgbaStride(frame->width) > (INT32_MAX - 64) / frame->height) {
     return AVERROR_INVALIDDATA;
   }
-  const jlong metadata[] = {pts, frame->width, frame->height};
-  env->SetLongArrayRegion(info, 0, 3, metadata);
+  const int matrix = frame->colorspace == AVCOL_SPC_UNSPECIFIED
+      ? (frame->height >= 720 ? SWS_CS_ITU709 : SWS_CS_ITU601)
+      : static_cast<int>(frame->colorspace);
+  const jlong metadata[] = {pts, frame->width, frame->height, matrix,
+                            frame->color_range == AVCOL_RANGE_JPEG};
+  env->SetLongArrayRegion(info, 0, 5, metadata);
   return 1;
+}
+
+// Keep frame ownership on the decoder worker. The renderer uploads this
+// packed copy later, after FFmpeg has already reused its AVFrame.
+extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeCopyYuv)(
+    JNIEnv* env, jclass, jlong handle, jobject output) {
+  AVFrame* frame = reinterpret_cast<Decoder*>(handle)->frame;
+  if (frame->format != AV_PIX_FMT_YUV420P && frame->format != AV_PIX_FMT_YUVJ420P) {
+    return AVERROR(ENOSYS);
+  }
+  auto* pixels = static_cast<uint8_t*>(env->GetDirectBufferAddress(output));
+  jlong bytes = env->GetDirectBufferCapacity(output);
+  if (!pixels || bytes < 0 || bytes > INT32_MAX) return AVERROR(EINVAL);
+  return av_image_copy_to_buffer(pixels, static_cast<int>(bytes), frame->data, frame->linesize,
+                                 AV_PIX_FMT_YUV420P, frame->width, frame->height, 1);
 }
 
 extern "C" JNIEXPORT jint JNICALL VIDEO_JNI(nativeConvert)(

@@ -23,13 +23,14 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     private static final int RESULT_OK = 0;
     private static final int RESULT_FAILED = 1;
 
-    private boolean benchmark;
+    private boolean benchmark, useGl;
     private String suite;
 
     @Override
     public void onCreate(Bundle arguments) {
         super.onCreate(arguments);
         benchmark = arguments != null && "true".equals(arguments.getString("benchmark"));
+        useGl = arguments != null && "gles".equals(arguments.getString("renderer"));
         suite = arguments == null ? null : arguments.getString("suite");
         start();
     }
@@ -37,6 +38,9 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
     @Override
     public void onStart() {
         Bundle result = new Bundle();
+        if (!benchmark && !"benchmark-long".equals(suite) && !"jni-soak".equals(suite)) {
+            result.putString("media3_renderer", useGl ? "gles" : "cpu");
+        }
         if ("saf".equals(suite) || "playback-matrix".equals(suite) || "jni-soak".equals(suite) || "playback-soak".equals(suite) || "playback-quick".equals(suite)) {
             try {
                 if ("saf".equals(suite)) {
@@ -55,7 +59,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                         String id = clip.getString("id");
                         if (!id.matches("[0-9]+p[0-9]+(-[a-z0-9-]+)?")) throw new IOException("Invalid clip ID");
                         try {
-                            new Media3Regression(this).playClip(result, id, copyAsset(id + ".mp4"),
+                            new Media3Regression(this, useGl).playClip(result, id, copyAsset(id + ".mp4"),
                                     clip.getLong("duration_ms"));
                         } catch (AssertionError | Exception error) {
                             errors++;
@@ -68,7 +72,7 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
                 } else if ("jni-soak".equals(suite)) {
                     new JniSoak(this, copyAsset("video.mp4"), copyAsset("audio.m4a")).run(result);
                 } else {
-                    new Media3Regression(this).soak(result, "playback-quick".equals(suite));
+                    new Media3Regression(this, useGl).soak(result, "playback-quick".equals(suite));
                 }
                 reportPeakMemory(result);
                 result.putString("summary", "PASS");
@@ -149,7 +153,8 @@ public final class FFmpegRegressionInstrumentation extends Instrumentation {
         }
 
         try {
-            new Media3Regression(this).run(result);
+            if (useGl) com.haoxiqiang.ffmpeg.media3.YuvRegression.run(this, result);
+            new Media3Regression(this, useGl).run(result);
         } catch (Exception | AssertionError error) {
             android.util.Log.e("Media3Regression", "Playback regression failed", error);
             result.putString("media3", "FAIL " + error);

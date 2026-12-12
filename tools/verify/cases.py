@@ -221,6 +221,10 @@ def inputs(case, opts):
             cmd.append('benchmark')
         elif case != 'device.regression':
             cmd.append(case.split('.')[1])
+        if case.startswith('device.playback-') or case == 'device.regression':
+            if case == 'device.regression':
+                cmd.append('regression')
+            cmd.append(opts.get('renderer', 'cpu'))
     else:
         raise Blocked(f'Unknown case {case}')
     files.extend(x for x in cmd if x.endswith(('.sh', '.py', 'gradlew')))

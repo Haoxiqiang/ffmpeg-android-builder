@@ -66,10 +66,12 @@ public final class com.haoxiqiang.ffmpeg.media3.FfmpegLibrary {
 }
 public final class com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory extends androidx.media3.exoplayer.DefaultRenderersFactory {
   public com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory(android.content.Context);
+  public com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory setUseOpenGl(boolean);
   public com.haoxiqiang.ffmpeg.media3.FfmpegRenderersFactory setDecoderMode(com.haoxiqiang.ffmpeg.media3.DecoderMode);
 }
 public final class com.haoxiqiang.ffmpeg.media3.FfmpegVideoRenderer extends androidx.media3.exoplayer.video.DecoderVideoRenderer {
   public com.haoxiqiang.ffmpeg.media3.FfmpegVideoRenderer(long, android.os.Handler, androidx.media3.exoplayer.video.VideoRendererEventListener, int);
   public java.lang.String getName();
   public int supportsFormat(androidx.media3.common.Format);
+  public void handleMessage(int, java.lang.Object) throws androidx.media3.exoplayer.ExoPlaybackException;
 }

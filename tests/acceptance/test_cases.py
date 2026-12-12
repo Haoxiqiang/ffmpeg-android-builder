@@ -84,6 +84,15 @@ class DeviceCases(unittest.TestCase):
     def snapshot(self, **changes):
         return cases.inputs('device.regression', dict(self.opts, **changes))
 
+    def test_renderer_changes_playback_identity(self):
+        self.assertEqual(self.snapshot(), self.snapshot(renderer='cpu'))
+        for case in ('device.regression', 'device.playback-quick', 'device.playback-soak'):
+            cpu = cases.inputs(case, self.opts)
+            gl = cases.inputs(case, dict(self.opts, renderer='gles'))
+            self.assertEqual(cpu['command'][-2:], [case.split('.')[1], 'cpu'])
+            self.assertEqual(gl['command'][-2:], [case.split('.')[1], 'gles'])
+            self.assertNotEqual(cpu, gl)
+
     def test_page_size_fallback(self):
         self.getconf = False
         self.assertEqual(self.snapshot()['device']['page_size'], '4096')

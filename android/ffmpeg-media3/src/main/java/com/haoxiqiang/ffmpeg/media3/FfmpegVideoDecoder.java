@@ -25,7 +25,8 @@ final class FfmpegVideoDecoder implements
     private final ArrayDeque<DecoderInputBuffer> inputs = new ArrayDeque<>();
     private final ArrayDeque<VideoDecoderOutputBuffer> freeOutputs = new ArrayDeque<>();
     private final ArrayDeque<VideoDecoderOutputBuffer> outputs = new ArrayDeque<>();
-    private final long[] frameInfo = new long[3]; // Presentation time (us), width, height.
+    private final long[] frameInfo = new long[5]; // PTS (us), width, height, matrix, full range.
+    private final boolean yuv;
     private final Format format;
     private final long context;
     private final Thread worker;
@@ -41,7 +42,8 @@ final class FfmpegVideoDecoder implements
     private boolean eosQueued;
     private long currentPts = C.TIME_UNSET;
 
-    FfmpegVideoDecoder(Format format) throws FfmpegDecoderException {
+    FfmpegVideoDecoder(Format format, boolean yuv) throws FfmpegDecoderException {
+        this.yuv = yuv;
         this.format = format;
         for (int i = 0; i < 8; i++) {
             freeInputs.add(new DecoderInputBuffer(DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DIRECT));
@@ -227,14 +229,16 @@ final class FfmpegVideoDecoder implements
                 int width = (int) frameInfo[1];
                 int height = (int) frameInfo[2];
                 // swscale needs padded rows. Native code validates the size before returning.
-                int bytes = ((width * 4 + 63) & ~63) * height + 64;
+                int bytes = yuv ? width * height + 2 * ((width + 1) / 2) * ((height + 1) / 2)
+                        : ((width * 4 + 63) & ~63) * height + 64;
                 if (output.data == null || output.data.capacity() < bytes) {
                     output.data = ByteBuffer.allocateDirect(bytes);
                 }
-                int status = nativeConvert(context, output.data);
+                int status = yuv ? nativeCopyYuv(context, output.data) : nativeConvert(context, output.data);
                 if (status < 0) throw new FfmpegDecoderException("AVC conversion failed: " + status);
                 output.init(frameInfo[0], C.VIDEO_OUTPUT_MODE_SURFACE_YUV, null);
                 output.format = format;
+                output.decoderPrivate = (frameInfo[3] << 1) | frameInfo[4];
                 boolean transpose = format.rotationDegrees == 90 || format.rotationDegrees == 270;
                 output.initForPrivateFrame(transpose ? height : width, transpose ? width : height);
             }
@@ -263,6 +267,7 @@ final class FfmpegVideoDecoder implements
     private static native long nativeCreate(byte[] initializationData);
     private static native int nativeSend(long context, ByteBuffer data, int offset, int size, long ptsUs);
     private static native int nativeReceive(long context, long[] frameInfo);
+    private static native int nativeCopyYuv(long context, ByteBuffer pixels);
     private static native int nativeConvert(long context, ByteBuffer pixels);
     private static native int nativeRender(ByteBuffer pixels, int width, int height, int rotation,
             Surface surface);

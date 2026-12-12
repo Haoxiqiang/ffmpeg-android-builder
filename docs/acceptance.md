@@ -89,3 +89,23 @@ python3 tools/verify/run.py run --suite matrix --abi arm64-v8a --serial "$ANDROI
 可在生成时追加 `--case 480p24` 缩小范围。以运行快照中的 matrix 列表为准。
 测试逐条检查解码器选择、首帧、音频推进和尾帧，记录首帧时间和丢帧数。
 旋转与颜色用例只验证可播放性，画面方向和像素值需要单独核对。
+
+## 对比 CPU 和 GLES 渲染
+
+使用同一 APK 和设备。省略 `--renderer` 时走 CPU 路径。渲染参数写入用例指纹，
+切换路径后重新执行播放验收。GLES 仅用于 FFmpeg 软解的 8 位 I420 视频，
+应用可在创建播放器前调用 `FfmpegRenderersFactory.setUseOpenGl(true)`。
+
+```bash
+python3 tools/verify/run.py run --suite regression --renderer gles --serial "$ANDROID_SERIAL"
+python3 tools/verify/run.py run --suite matrix --renderer gles --serial "$ANDROID_SERIAL"
+python3 tools/verify/run.py run --case device.playback-soak --renderer gles --serial "$ANDROID_SERIAL"
+```
+
+API 24 及以上的 GLES 回归用 PixelCopy 读取合成画面。BT.601 和 BT.709 各测全范围与
+有限范围，分别旋转 0、90、180、270 度，每帧检查四个色块，各通道误差上限为 4。
+旧版 Android 会标记 `UNAVAILABLE_API_24`。此检查独立于视频样本的元数据解析。
+
+循环播放每 5 秒采集进程 FD、线程、Native Heap 和累计 CPU 时间，每 30 秒输出进度。
+连续三个窗口各新增至少 30 个 FD 时提前判失败。该保护用于发现快速泄漏，
+慢速增长仍需查看长稳记录。CPU 与 GLES 的结果分开报告。

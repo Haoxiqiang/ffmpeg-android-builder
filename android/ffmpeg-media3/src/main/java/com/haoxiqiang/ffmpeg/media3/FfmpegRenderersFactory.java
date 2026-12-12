@@ -15,10 +15,17 @@ import java.util.Objects;
 /** Explicit renderer selection without depending on ExoPlayer's optional extension class names. */
 @UnstableApi
 public final class FfmpegRenderersFactory extends DefaultRenderersFactory {
+    private boolean useGl;
     private DecoderMode mode = DecoderMode.PREFER_FFMPEG;
 
     public FfmpegRenderersFactory(Context context) {
         super(context);
+    }
+
+    /** Opt in to GLES 2.0 presentation of 8-bit 4:2:0 software-decoded video. */
+    public FfmpegRenderersFactory setUseOpenGl(boolean enabled) {
+        useGl = enabled;
+        return this;
     }
 
     /** Configure before building the player. Only audio and video renderers are affected. */
@@ -38,7 +45,7 @@ public final class FfmpegRenderersFactory extends DefaultRenderersFactory {
         }
         if (mode != DecoderMode.SYSTEM_ONLY) {
             out.add(mode == DecoderMode.PREFER_SYSTEM ? out.size() : first,
-                    new FfmpegVideoRenderer(joiningTimeMs, handler, listener, 50));
+                    new FfmpegVideoRenderer(joiningTimeMs, handler, listener, 50, useGl));
         }
     }
 

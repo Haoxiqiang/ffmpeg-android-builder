@@ -33,13 +33,15 @@ import java.util.concurrent.FutureTask;
 @UnstableApi
 final class Media3Regression implements AnalyticsListener {
     private final Instrumentation instrumentation;
+    private final boolean useGl;
     private Media3PlayerActivity screen;
     private String video, audio;
     private boolean advancing, firstFrame;
     private volatile long lastPtsMs = -1;
     private long droppedFrames, startedMs, firstFrameMs;
 
-    Media3Regression(Instrumentation instrumentation) {
+    Media3Regression(Instrumentation instrumentation, boolean useGl) {
+        this.useGl = useGl;
         this.instrumentation = instrumentation;
     }
 
@@ -88,7 +90,7 @@ final class Media3Regression implements AnalyticsListener {
 
     private void launch() {
         Intent intent = new Intent(instrumentation.getTargetContext(), Media3PlayerActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                .putExtra("useGl", useGl).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         screen = (Media3PlayerActivity) instrumentation.startActivitySync(intent);
     }
 
@@ -263,7 +265,9 @@ final class Media3Regression implements AnalyticsListener {
         long start = SystemClock.elapsedRealtime();
         long videoAt = start, clockAt = start, previousPts = -1, played = 0;
         long position = main(() -> screen.getPlayer().getCurrentPosition());
-        long nextReport = 30000;
+        long nextReport = 30000, nextSample = 0;
+        long cpuStart = android.os.Process.getElapsedCpuTime();
+        int lastFd = -1, growing = 0;
         ArrayList<Long> offsets = new ArrayList<>();
         while (played < durationMs || SystemClock.elapsedRealtime() - start < durationMs) {
             SystemClock.sleep(250);
@@ -285,6 +289,23 @@ final class Media3Regression implements AnalyticsListener {
                 videoAt = now;
                 previousPts = sample[0];
                 offsets.add(Math.abs(sample[0] - sample[1]));
+            }
+            if (now - start >= nextSample) {
+                String[] files = new File("/proc/self/fd").list();
+                String[] tasks = new File("/proc/self/task").list();
+                check(files != null && tasks != null, "Cannot sample playback process");
+                int count = files.length;
+                if (lastFd < 0) result.putInt("media3_fd_start", count);
+                result.putInt("media3_fd", count);
+                result.putInt("media3_fd_peak", Math.max(count, result.getInt("media3_fd_peak")));
+                result.putInt("media3_threads", tasks.length);
+                result.putLong("media3_native_bytes", android.os.Debug.getNativeHeapAllocatedSize());
+                result.putLong("media3_cpu_ms", android.os.Process.getElapsedCpuTime() - cpuStart);
+                // Detect a per-frame fence leak before the process exhausts its FD limit.
+                growing = lastFd >= 0 && count - lastFd >= 30 ? growing + 1 : 0;
+                check(growing < 3, "Sustained FD growth during playback: " + count);
+                lastFd = count;
+                nextSample += 5000;
             }
             if (played >= nextReport) {
                 result.putLong("media3_playback_ms", played);

@@ -146,7 +146,7 @@ public final class Media3PlayerActivity extends Activity {
     private void initializePlayer() {
         if (player != null) return;
         FfmpegRenderersFactory renderers = new FfmpegRenderersFactory(this);
-        renderers.setDecoderMode(mode);
+        renderers.setDecoderMode(mode).setUseOpenGl(getIntent().getBooleanExtra("useGl", false));
         player = new ExoPlayer.Builder(this).setRenderersFactory(renderers).build();
         player.setAudioAttributes(AudioAttributes.DEFAULT, true);
         player.setHandleAudioBecomingNoisy(true);
