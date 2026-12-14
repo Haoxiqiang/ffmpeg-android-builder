@@ -80,7 +80,7 @@ Read `build/manifest/<abi>.json` for the latest build. It includes local paths, 
 - `timings` reports seconds per stage. `publish` measures native export and `verify` measures Android ELF checks. Downloads, final Android copies and Gradle packaging are excluded.
 - `build/cmake/ffmpeg-shared/<abi>-dynamic.txt` lists the SONAME and dependencies. For split shared libraries, check `stats/text-relocations.txt` for `TEXTREL`.
 
-Run `./tests/shell/build.sh` and `./tests/elf/run.sh` without an SDK. The [CI workflow](../.github/workflows/android-sdk.yml) targets API 35 for device tests. Main branch pushes and manual runs also target API 21 (default, x86) and API 26 (remux profiles, x86_64).
+Run `./tests/shell/build.sh` and `./tests/elf/run.sh` without an SDK. The [CI workflow](../.github/disabled-workflows/android-sdk.yml) is disabled. Move it back to `.github/workflows/` to enable it. It targets API 35 for device tests. Main branch pushes and manual runs also target API 21 (default, x86) and API 26 (remux profiles, x86_64).
 
 After building both release AARs, run `python3 tests/api/check.py` to compare
 public Java signatures and constants. Review intentional changes before

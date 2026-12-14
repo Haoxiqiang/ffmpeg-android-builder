@@ -19,7 +19,7 @@
 
 ### 远程 CI 与指定真机
 
-- [ ] **M0 / M6 / M7 跑完[远程 CI 矩阵](../.github/workflows/android-sdk.yml)。** 通过 push 或手动触发覆盖
+- [ ] **M0 / M6 / M7 重新启用并跑完[远程 CI 矩阵](../.github/disabled-workflows/android-sdk.yml)。** 通过 push 或手动触发覆盖
   default、cloak-remux、cloak-remux-min 的 API 35 和最低 API。核对 AAR、C 链接、Maven 消费、
   default 的 KTX 消费和每组验收归档。PR 检查会跳过最低 API。
 - [ ] **M1 / M8 准备发布设备。** 配置 `ffmpeg-release-device` 和 `FFMPEG_RELEASE_SERIAL`。

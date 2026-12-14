@@ -46,7 +46,8 @@ before tagging. Java source JARs do not contain FFmpeg sources.
 
 ## GitHub Releases
 
-A [release workflow](../.github/workflows/release.yml) runs on a pushed
+The [release workflow](../.github/disabled-workflows/release.yml) is disabled. Move it back to
+`.github/workflows/` to enable releases on a pushed
 `vX.Y.Z` tag. It builds the `default` profile for all four ABIs at API 21,
 checks the SDK API and tests the exported Maven ZIP. Only the publishing job
 can write releases. It rechecks SHA-256 and attaches the release files using

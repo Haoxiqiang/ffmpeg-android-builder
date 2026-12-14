@@ -74,8 +74,9 @@ Build all supported external libraries:
 ./build.sh -all-free -all-gpl -android=24
 ```
 
-CI builds default, cloak-remux and cloak-remux-min, verifies universal and
-split AARs and runs device regression tests. See .github/workflows/android-sdk.yml.
+CI is disabled. Move the YAML files back to `.github/workflows/` to enable it.
+When enabled, CI builds default, cloak-remux and cloak-remux-min, verifies universal and
+split AARs and runs device regression tests. See .github/disabled-workflows/android-sdk.yml.
 
 ## Git and Fork Workflow
 
