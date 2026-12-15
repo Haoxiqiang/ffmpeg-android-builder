@@ -2,6 +2,7 @@
 set -eo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
+unset FFMPEG_SRC FFMPEG_ANDROID_BUILDER FFMPEG_ARCHIVE_DIR
 expect_failure() {
   if "$@" >/dev/null 2>&1; then echo "Unexpected success: $*" >&2; exit 1; fi
 }
@@ -230,3 +231,70 @@ with open("sizes.json") as stream:
 assert any(e["activeBytes"] and e["inactiveBytes"] for e in entries)
 CHECK
 echo "Optimization flags and native cache report tests passed"
+
+# Static playback must include AV1 on both fresh and cached publications.
+expect_failure ./build.sh --dry-run --profile=quetta-tv
+expect_failure ./build.sh --dry-run --target=static --profile=quetta-tv -x264
+tv=$(./build.sh --dry-run --target=static --profile=quetta-tv)
+[[ $tv == *"api=28 abis=armeabi-v7a arm64-v8a"* && $tv == *"libraries=libdav1d gpl=false asm=on"* ]]
+for flag in --disable-programs --disable-network --disable-everything --enable-zlib; do
+  [[ $tv == *" $flag "* ]]
+done
+ln -s /usr/bin/true "$bin/aarch64-linux-android28-clang"
+source config/versions.sh
+tree=sources/libdav1d/dav1d-$DAV1D_VERSION
+mkdir -p "$tree"
+touch "$tree/meson.build"
+awk -v name="dav1d-$DAV1D_VERSION.tar.xz" '$2 == name {print $1}' config/archive-sha256.txt > "$tree/.archive-sha256"
+cat > scripts/libdav1d/build.sh <<'FIXTURE'
+mkdir -p "$INSTALL_DIR/include/dav1d"
+echo header > "$INSTALL_DIR/include/dav1d/dav1d.h"
+echo av1 > "$INSTALL_DIR/lib/libdav1d.a"
+FIXTURE
+cat > scripts/ffmpeg/build-static.sh <<'FIXTURE'
+tree=$BUILD_DIR_FFMPEG_STATIC/build/$ANDROID_ABI
+mkdir -p "$tree/ffbuild" "$tree/libavutil" "$FFMPEG_ROOT/lib" "$FFMPEG_ROOT/include/libavutil"
+echo "#define FFMPEG_VERSION \"$FFMPEG_SOURCE_VALUE\"" > "$tree/libavutil/ffversion.h"
+cp "$tree/libavutil/ffversion.h" "$FFMPEG_ROOT/include/libavutil/"
+echo FFMPEG_CONFIGURATION=fixture > "$tree/ffbuild/config.mak"
+echo header > "$FFMPEG_ROOT/include/libavutil/avutil.h"
+for name in avcodec avformat avutil swresample swscale; do echo ok > "$FFMPEG_ROOT/lib/lib$name.a"; done
+echo "#define CONFIG_NETWORK 0" > "$tree/config.h"
+python3 - <<'PY' > "$tree/config_components.h"
+import os
+for flag in os.environ["FFMPEG_PROFILE_CONFIGURATION_FLAGS"].split():
+    if flag.startswith("--enable-") and "=" in flag:
+        option, names = flag.split("=")
+        for name in names.replace("adpcm_*", "adpcm_ima_wav").replace("pcm_*", "pcm_s16le").split(","):
+            print(f"#define CONFIG_{name.upper()}_{option.split('-')[-1].upper()} 1")
+print("#define CONFIG_VP9_SUPERFRAME_SPLIT_BSF 1")
+PY
+FIXTURE
+tv_fixture() { ./build.sh --target=static --profile=quetta-tv -abis=arm64 --enable-libdav1d > report; }
+tv_fixture
+archive=output/static/lib/arm64-v8a/libdav1d.a
+[[ $(cat "$archive") == av1 && -s output/static/include/arm64-v8a/dav1d/dav1d.h ]]
+echo broken > "$archive"
+tv_fixture
+grep -q 'Reusing FFmpeg arm64-v8a' report
+[[ $(cat "$archive") == av1 ]]
+tv_fixture
+grep -q 'Reusing published libraries arm64-v8a' report
+(
+  export FFMPEG_ANDROID_BUILDER=$PWD
+  tree=sources/ffmpeg/ffmpeg-$FFMPEG_VERSION
+  echo "$FFMPEG_VERSION" > "$tree/RELEASE"
+  tv_fixture
+  echo patch > "$tree/patch"
+  tv_fixture
+  if grep -q 'Reusing FFmpeg' report; then exit 1; fi
+  export FFMPEG_ANDROID_BUILDER=$PWD/missing
+  expect_failure tv_fixture
+  export FFMPEG_SRC=$PWD/$tree
+  tv_fixture
+  echo wrong > "$tree/RELEASE"
+  expect_failure tv_fixture
+)
+echo 'echo "#define CONFIG_NETWORK 1" >> "$tree/config.h"' >> scripts/ffmpeg/build-static.sh
+expect_failure tv_fixture
+echo "Quetta TV static playback checks passed"

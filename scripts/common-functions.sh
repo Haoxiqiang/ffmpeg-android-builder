@@ -43,8 +43,13 @@ function downloadTarArchive() {
       destination=$tree
       mkdir "$tree" || return 1
     fi
-    if ! curl -fL --retry 3 -o "$stage/archive" "$url" ||
-       ! actual=$(shasum -a 256 "$stage/archive"); then
+    if [[ -n ${FFMPEG_ARCHIVE_DIR:-} && -f $FFMPEG_ARCHIVE_DIR/$archive ]]; then
+      cp "$FFMPEG_ARCHIVE_DIR/$archive" "$stage/archive" || { rm -rf "$stage"; return 1; }
+    elif ! curl -fL --retry 3 -o "$stage/archive" "$url"; then
+      rm -rf "$stage"
+      return 1
+    fi
+    if ! actual=$(shasum -a 256 "$stage/archive"); then
       rm -rf "$stage"
       return 1
     fi

@@ -32,7 +32,7 @@ for argument in "$@"; do
   -h|--help)
     cat <<'HELP'
 ./build.sh [--target=android|static|shared|aar] [-abis=arm64-v8a,x86_64]
-  --profile=default|cloak-remux|cloak-remux-min  -android=API
+  --profile=default|cloak-remux|cloak-remux-min|quetta-tv  -android=API
   --source-tar=VERSION | --source-git-tag=TAG | --source-git-branch=BRANCH
   --enable-libopus (or another supported component)  -all-free  -all-gpl
   --dry-run | --print-config    Print configuration without building
@@ -83,7 +83,7 @@ HELP
     case "$value" in
       cloak) value=cloak-remux ;;
       cloak-min) value=cloak-remux-min ;;
-      default|cloak-remux|cloak-remux-min) ;;
+      default|cloak-remux|cloak-remux-min|quetta-tv) ;;
       *) fail "Unknown profile: $value" ;;
     esac
     [[ -z $FFMPEG_BUILD_PROFILE || $FFMPEG_BUILD_PROFILE == "$value" ]] || fail "Conflicting profiles"
@@ -167,6 +167,14 @@ FFMPEG_BUILD_PROFILE=${FFMPEG_BUILD_PROFILE:-default}
 if [[ $FFMPEG_BUILD_PROFILE == default ]]; then
   API_LEVEL=${API_LEVEL:-21}
   if (( ! ${#ABIS_TO_BUILD[@]} )); then ABIS_TO_BUILD=(x86 x86_64 armeabi-v7a arm64-v8a); fi
+elif [[ $FFMPEG_BUILD_PROFILE == quetta-tv ]]; then
+  [[ $BUILD_TARGET == static ]] || fail "quetta-tv requires --target=static"
+  [[ -z ${EXTERNAL_LIBRARIES[*]} || ${EXTERNAL_LIBRARIES[*]} == libdav1d ]] || fail "quetta-tv only supports libdav1d"
+  EXTERNAL_LIBRARIES=(libdav1d)
+  API_LEVEL=${API_LEVEL:-28}
+  if (( ! ${#ABIS_TO_BUILD[@]} )); then ABIS_TO_BUILD=(armeabi-v7a arm64-v8a); fi
+  if [[ $ASM_MODE == auto ]]; then ASM_MODE=on; fi
+  FFMPEG_PROFILE_CONFIGURATION_FLAGS=$QUETTA_TV_FLAGS
 else
   API_LEVEL=${API_LEVEL:-26}
   if (( ! ${#ABIS_TO_BUILD[@]} )); then ABIS_TO_BUILD=(armeabi-v7a arm64-v8a); fi

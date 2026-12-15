@@ -10,14 +10,13 @@ c = '${FAM_CC}'
 ar = '${FAM_AR}'
 strip = '${FAM_STRIP}'
 nasm = '${NASM_EXECUTABLE}'
-pkgconfig = '${PKG_CONFIG_EXECUTABLE}'
+pkg-config = '${PKG_CONFIG_EXECUTABLE}'
 
 [properties]
 needs_exe_wrapper = true
-sys_root = '${SYSROOT_PATH}'
 
 [host_machine]
-system = 'linux'
+system = 'android'
 cpu_family = '${CPU_FAMILY}'
 cpu = '${TARGET_TRIPLE_MACHINE_ARCH}'
 endian = 'little'
@@ -30,9 +29,10 @@ BUILD_DIRECTORY=build/${ANDROID_ABI}
 
 rm -rf ${BUILD_DIRECTORY}
 
-${MESON_EXECUTABLE} . ${BUILD_DIRECTORY} \
+"${MESON_EXECUTABLE}" setup "${BUILD_DIRECTORY}" . \
   --cross-file ${CROSS_FILE_NAME} \
-  --default-library=static \
+  --libdir=lib --buildtype=release -Db_staticpic=true -Dxxhash_muxer=disabled \
+  -Dc_args='-ffunction-sections -fdata-sections' --default-library=static \
   -Denable_asm=true \
   -Denable_tools=false \
   -Denable_tests=false \

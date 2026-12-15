@@ -83,6 +83,11 @@ build_native() {
     source "$SCRIPTS_DIR/ffmpeg/build-static.sh"
   fi
   cd "$BASE_DIR"
+  if [[ $FFMPEG_BUILD_PROFILE == quetta-tv ]]; then
+    # Include the AV1 dependency in the same checksum and publication contract.
+    cp "$INSTALL_DIR/lib/libdav1d.a" "$FFMPEG_ROOT/lib/"
+    cp -R "$INSTALL_DIR/include/dav1d" "$FFMPEG_ROOT/include/"
+  fi
   local files=("$FFMPEG_ROOT"/lib/*."$extension" "$build_tree/config.h")
   files+=("$FFMPEG_ROOT"/include/*/*.h)
   if [[ -f $build_tree/config_components.h ]]; then files+=("$build_tree/config_components.h"); fi
@@ -107,6 +112,9 @@ publish_native() {
       return
     fi
     echo "Static archives for $ANDROID_ABI" > "$report"
+  fi
+  if [[ $FFMPEG_BUILD_PROFILE == quetta-tv ]]; then
+    python3 "$SCRIPTS_DIR/ffmpeg/verify-quetta.py" "$family/build/$ANDROID_ABI" "$FFMPEG_ROOT"
   fi
   if python3 "$SCRIPTS_DIR/core/metadata.py" published "$dest"; then
     echo "Reusing published libraries $ANDROID_ABI"

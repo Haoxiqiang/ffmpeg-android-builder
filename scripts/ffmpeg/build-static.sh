@@ -22,6 +22,9 @@ done
 
 # Referencing dependencies without pkgconfig
 DEP_CFLAGS="-I${BUILD_DIR_EXTERNAL}/${ANDROID_ABI}/include"
+if [[ $FFMPEG_BUILD_PROFILE == quetta-tv ]]; then
+  DEP_CFLAGS+=" -ffunction-sections -fdata-sections"
+fi
 DEP_LD_FLAGS="-L${BUILD_DIR_EXTERNAL}/${ANDROID_ABI}/lib $FFMPEG_EXTRA_LD_FLAGS"
 
 # Android 15 with 16 kb page size support
@@ -34,7 +37,7 @@ FFMPEG_STATIC_INSTALL_DIR=${BUILD_DIR_FFMPEG_STATIC}/${ANDROID_ABI}
 mkdir -p ${FFMPEG_STATIC_BUILD_DIR}
 cd ${FFMPEG_STATIC_BUILD_DIR}
 
-${SOURCES_DIR_ffmpeg}/configure \
+"${SOURCES_DIR_ffmpeg}/configure" \
   --prefix=${FFMPEG_STATIC_INSTALL_DIR} \
   --enable-cross-compile \
   --target-os=android \

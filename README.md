@@ -96,3 +96,20 @@ ffmpeg -i input.mp4 -map 0:v:0 -c copy -bsf:v trim=start_type=pkt_index:start=0:
 - [Android 示例、分 ABI 打包和 Maven 发布](android/README.md) · [完整文档索引](docs/README.md)
 
 基于 [Javernaut/ffmpeg-android-maker](https://github.com/Javernaut/ffmpeg-android-maker)。构建脚本沿用 [MIT 许可证](LICENSE.txt)。发布时请核对 FFmpeg 和所选外部库的许可证。
+
+## Quetta TV 静态播放库
+
+```bash
+./build.sh --target=static --profile=quetta-tv -abis=armeabi-v7a,arm64-v8a,x86_64
+```
+
+默认构建两种 ARM 架构，API 28，启用汇编和 dav1d，另需 Meson、Ninja、NASM 和 xz。
+每个 ABI 的 `output/static/lib/<abi>/` 包含 avformat、avcodec、avutil、swscale、swresample 和 dav1d 六个静态库，头文件位于 `output/static/include/<abi>/`。
+应用自行链接 JNI 并通过 Media3 提供数据源。该配置只用于静态播放库，不生成 AAR。
+
+修改播放格式时，维护 `config/profiles.sh` 中的组件列表，并同步检查 Quetta 的 `FfmpegLibrary.getCodecName()` 和 `extractor.cc`。
+`scripts/ffmpeg/verify-quetta.py` 在每次发布前检查解码器、容器、内部探测器和位流滤镜，拒绝网络、协议、编码器、输出封装器和 CLI。
+
+Quetta 的 Gradle 入口为 `python3 scripts/quetta-tv.py [ABI]`，锁定 NDK 28.2.13676358，并串行处理共享目录的并发请求。可设置 `FFMPEG_JOBS` 控制编译并行度。离线构建可将原始归档放入 `FFMPEG_ARCHIVE_DIR`，校验值见 `config/archive-sha256.txt`。
+
+仅对可信的本地源码使用 `FFMPEG_SRC`（干净的 FFmpeg 发布源码目录）或 `FFMPEG_ANDROID_BUILDER`（另一个 builder 的根目录）。前者优先，后者要求源码缓存带有匹配的归档标记。两种方式都会校验 RELEASE，并将当前源码内容摘要计入缓存键。归档标记无法证明解压后源码未被修改。

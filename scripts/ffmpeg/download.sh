@@ -1,7 +1,21 @@
 #!/usr/bin/env bash
 if [[ $FFMPEG_SOURCE_TYPE == TAR ]]; then
   source "$SCRIPTS_DIR/common-functions.sh"
-  downloadTarArchive ffmpeg "https://www.ffmpeg.org/releases/ffmpeg-${FFMPEG_SOURCE_VALUE}.tar.bz2"
+  archive=ffmpeg-${FFMPEG_SOURCE_VALUE}.tar.bz2
+  if [[ $FFMPEG_BUILD_PROFILE == quetta-tv && -n ${FFMPEG_SRC:-}${FFMPEG_ANDROID_BUILDER:-} ]]; then
+    tree=${FFMPEG_SRC:-}
+    if [[ -z $tree ]]; then
+      tree=$FFMPEG_ANDROID_BUILDER/sources/ffmpeg/ffmpeg-$FFMPEG_SOURCE_VALUE
+      marker=$tree/.archive-sha256
+      expected=$(expected_archive_sha256 ffmpeg "$archive")
+      [[ ! -L $tree && ! -L $marker && -f $marker && -n $expected && $(cat "$marker") == "$expected" ]] ||
+        fail "Missing or mismatched builder archive marker: $marker"
+    fi
+    SOURCE_SHA256_ffmpeg=$(python3 "$SCRIPTS_DIR/ffmpeg/local_source.py" "$tree" "$FFMPEG_SOURCE_VALUE")
+    export SOURCE_SHA256_ffmpeg SOURCES_DIR_ffmpeg="$tree"
+  else
+    downloadTarArchive ffmpeg "https://www.ffmpeg.org/releases/$archive"
+  fi
   SOURCE_REVISION=$FFMPEG_SOURCE_VALUE
 else
   ref=tags
